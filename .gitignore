@@ -2,6 +2,7 @@
 tests/test-book.epub
 tests/test-book.mobi
 tests/test-book.txt
+tests/test-huff.mobi
 tests/jail/
 
 # DSH / editor / OS noise

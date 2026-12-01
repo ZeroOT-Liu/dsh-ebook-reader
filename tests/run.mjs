@@ -21,6 +21,7 @@ function run(command, args) {
 console.log('building fixtures')
 if (run(process.execPath, ['make-fixtures.mjs']) !== 0) process.exit(1)
 if (run(process.execPath, ['make-mobi.mjs']) !== 0) process.exit(1)
+if (run(process.execPath, ['make-huff.mjs']) !== 0) process.exit(1)
 
 const suites = ['registration.test.mjs', 'parsers.test.mjs', 'sanitizer.test.mjs', 'routes.test.mjs']
 let failed = 0

@@ -67,7 +67,8 @@ const scope = (() => {
   const body = source.slice(open + 1, index)
   const tail = body.lastIndexOf('return { inject:')
   return new Function('require', `${body.slice(0, tail)}
-    return { fileAddressFor, parseFileAddress, readProgress, writeProgress, readPrefs, writePrefs }`)(stubRequire)
+    return { fileAddressFor, parseFileAddress, readProgress, writeProgress, readPrefs, writePrefs, searchBook,
+      readBookmarks, writeBookmark, removeBookmark, exportBookmarks }`)(stubRequire)
 })()
 
 const results = []
@@ -326,6 +327,69 @@ check('stored preferences default the contents to closed', () => {
   const store = globalThis.window.localStorage.store
   store.clear()
   assert.equal(scope.readPrefs().toc, false)
+  assert.equal(scope.readPrefs().font, 'host')
+})
+
+await check('full-text search finds a phrase with context', async () => {
+  const book = {
+    chapters: [
+      { id: 'c1', title: 'One', text: '第一章的正文。这里有一句关键的话。后面还有一些文字。' },
+      { id: 'c2', title: 'Two', html: '<p>第二章也有<em>关键的话</em>出现。</p>' },
+    ],
+  }
+  const hits = await scope.searchBook(book, '关键的话')
+  assert.equal(hits.length, 2, `expected 2 hits, got ${hits.length}`)
+  assert.equal(hits[0].chapter, 0)
+  assert.equal(hits[1].chapter, 1)
+  assert.ok(hits[0].excerpt.includes('关键的话'))
+  assert.ok(hits[0].title === 'One' && hits[1].title === 'Two')
+  assert.ok(hits[0].position >= 0 && hits[0].position <= 1)
+})
+
+await check('search is case-insensitive and empty queries return nothing', async () => {
+  const book = { chapters: [{ id: 'c', text: 'Hello World' }] }
+  assert.equal((await scope.searchBook(book, 'hello')).length, 1)
+  assert.equal((await scope.searchBook(book, 'WORLD')).length, 1)
+  assert.equal((await scope.searchBook(book, '')).length, 0)
+  assert.equal((await scope.searchBook(book, '   ')).length, 0)
+})
+
+console.log('\nBOOKMARKS')
+
+check('a bookmark round-trips and can be deleted', () => {
+  const store = globalThis.window.localStorage.store
+  store.clear()
+  scope.writeBookmark({ id: 'b1', path: 'a.epub', chapter: 3, fraction: 0.5, note: 'here' })
+  const marks = scope.readBookmarks()
+  assert.equal(marks.length, 1)
+  assert.equal(marks[0].note, 'here')
+  scope.removeBookmark('b1')
+  assert.equal(scope.readBookmarks().length, 0)
+})
+
+check('bookmarks export to readable Markdown', () => {
+  const store = globalThis.window.localStorage.store
+  store.clear()
+  scope.writeBookmark({ id: 'b1', path: 'a.epub', bookTitle: 'Book A', chapter: 2, fraction: 0.25, note: 'note one' })
+  scope.writeBookmark({ id: 'b2', path: 'a.epub', bookTitle: 'Book A', chapter: 4, fraction: 0.75, note: '' })
+  const md = scope.exportBookmarks(scope.readBookmarks(), (key) => key)
+  assert.ok(md.includes('Book A'))
+  assert.ok(md.includes('note one'))
+  assert.ok(md.includes('25%'))
+  assert.ok(md.includes('75%'))
+})
+
+check('preferences carry the new reading modes', () => {
+  const store = globalThis.window.localStorage.store
+  store.clear()
+  const prefs = scope.readPrefs()
+  assert.equal(prefs.paged, false)
+  assert.equal(prefs.cover, true)
+  scope.writePrefs({ ...prefs, paged: true, cover: false, font: 'serif' })
+  const again = scope.readPrefs()
+  assert.equal(again.paged, true)
+  assert.equal(again.cover, false)
+  assert.equal(again.font, 'serif')
 })
 
 const failed = results.filter((ok) => !ok).length

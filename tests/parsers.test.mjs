@@ -210,7 +210,9 @@ await check('parses the package into chapters and a TOC', async () => {
   assert.equal(book.chapters.length, 2)
   assert.equal(book.chapters[0].title, '第一章 起点')
   assert.equal(book.chapters[1].title, '第二章 归途')
-  assert.ok(book.chapters[0].html.includes('这是第一章的正文'))
+  // EPUB chapters are lazy: content arrives through loadChapter().
+  const first = await book.loadChapter(0)
+  assert.ok(first.html.includes('这是第一章的正文'))
   assert.ok(book.toc.length === 2, `expected 2 TOC rows, got ${book.toc?.length}`)
 })
 
@@ -240,6 +242,12 @@ await check('asset bytes stay reusable across chapter mounts', async () => {
   const first = await asset.loadBytes()
   const second = await asset.loadBytes()
   assert.ok(first === second, 'bytes were not memoised')
+})
+
+await check('detects the EPUB cover image', async () => {
+  const book = await scope.parseEpub(epubBytes, 'fallback')
+  // The fixture declares no cover, so absence is reported rather than guessed.
+  assert.equal(book.cover, undefined)
 })
 
 await check('normalises relative archive paths', () => {
@@ -314,6 +322,63 @@ await check('refuses a DRM-flagged book with a reason', () => {
   bytes[record0 + 13] = 0x00
   const book = scope.parseMobi(bytes, 'fallback')
   assert.equal(book.drm, true, 'DRM not reported')
+})
+
+console.log('\nHUFF/CDIC')
+
+await check('decompresses a synthetic HUFF/CDIC record', async () => {
+  // A 2-bit code table over a 4-phrase dictionary; 0xE4 decodes to ABCD.
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const marker = 'factory: (require) => {'
+  const start = source.indexOf(marker)
+  const open = source.indexOf('{', start)
+  let depth = 0
+  let end = open
+  for (; end < source.length; end += 1) {
+    if (source[end] === '{') depth += 1
+    else if (source[end] === '}') {
+      depth -= 1
+      if (depth === 0) break
+    }
+  }
+  const body = source.slice(open + 1, end)
+  const tail = body.lastIndexOf('return { inject:')
+  const huffScope = new Function('require', `${body.slice(0, tail)}
+    return { HuffCdicReader, sliceRecord, readRecordOffsets, parseMobi }`)(() => ({}))
+
+  const bytes = new Uint8Array(readFileSync(new URL('./test-huff.mobi', import.meta.url)))
+  const records = huffScope.readRecordOffsets(bytes)
+  const reader = new huffScope.HuffCdicReader()
+  reader.loadHuff(huffScope.sliceRecord(bytes, records, 3))
+  reader.loadCdic(huffScope.sliceRecord(bytes, records, 4))
+  const out = reader.unpack(huffScope.sliceRecord(bytes, records, 2))
+  assert.equal(scope.decodeText(out), 'ABCD')
+})
+
+await check('parseMobi routes HUFF compression through the reader', () => {
+  const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
+  const marker = 'factory: (require) => {'
+  const start = source.indexOf(marker)
+  const open = source.indexOf('{', start)
+  let depth = 0
+  let end = open
+  for (; end < source.length; end += 1) {
+    if (source[end] === '{') depth += 1
+    else if (source[end] === '}') {
+      depth -= 1
+      if (depth === 0) break
+    }
+  }
+  const body = source.slice(open + 1, end)
+  const tail = body.lastIndexOf('return { inject:')
+  const huffScope = new Function('require', `${body.slice(0, tail)}
+    return { parseMobi }`)(() => ({}))
+
+  const bytes = new Uint8Array(readFileSync(new URL('./test-huff.mobi', import.meta.url)))
+  const book = huffScope.parseMobi(bytes, 'fallback')
+  assert.equal(book.title, 'HUFF Book')
+  assert.ok(book.chapters.length > 0, 'no chapters from HUFF book')
+  assert.ok(!book.chapters[0].empty, 'the HUFF book was reported as unsupported')
 })
 
 console.log('\nADDRESSES')

@@ -85,6 +85,22 @@ window.__ModuleLoader__.load({
       'tocToggle': '显示／隐藏目录',
       'tocExpand': '展开子目录',
       'tocCollapse': '收起子目录',
+      'search': '搜索',
+      'searchHint': '搜索全书内容…',
+      'searchNoResults': '没有找到匹配内容',
+      'searchCount': '找到 {n} 处',
+      'searching': '正在搜索…',
+      'bookmarks': '书签',
+      'noBookmarks': '还没有书签。点工具条上的书签图标添加当前位置。',
+      'addBookmark': '添加书签',
+      'deleteBookmark': '删除书签',
+      'exportBookmarks': '导出为 Markdown',
+      'pagedMode': '翻页模式',
+      'scrollMode': '连续滚动',
+      'coverPage': '封面页',
+      'showCover': '显示',
+      'hideCover': '不显示',
+      'startReading': '开始阅读',
       'readingProgress': '阅读进度',
       'chapterShort': '第{n}章',
       'loading': '正在打开…',
@@ -94,6 +110,11 @@ window.__ModuleLoader__.load({
       'untitled': '未命名',
       'settings': '阅读设置',
       'fontSize': '字号',
+      'fontFamily': '字体',
+      'fontHost': '跟随应用',
+      'fontSans': '黑体',
+      'fontSerif': '衬线',
+      'fontMono': '等宽',
       'lineHeight': '行距',
       'theme': '配色',
       'width': '版心',
@@ -111,6 +132,12 @@ window.__ModuleLoader__.load({
       'openFile': '打开文件',
       'library': '工作区里的电子书',
       'libraryEmpty': '工作区里没有找到电子书',
+      'libraryFilter': '筛选书单',
+      'libraryFilterHint': '按名字筛选…',
+      'libraryNoMatch': '没有匹配的书',
+      'sortRecent': '按最近阅读排序',
+      'sortName': '按名字排序',
+      'sortToggle': '切换排序方式',
       'libraryScanning': '正在查找…',
       'pathPrompt': '输入电子书路径',
       'pathPromptHint': '相对于工作区，或填绝对路径',
@@ -140,6 +167,22 @@ window.__ModuleLoader__.load({
       'tocToggle': 'Show or hide the contents',
       'tocExpand': 'Expand sub-sections',
       'tocCollapse': 'Collapse sub-sections',
+      'search': 'Search',
+      'searchHint': 'Search the whole book…',
+      'searchNoResults': 'No matches found',
+      'searchCount': '{n} matches',
+      'searching': 'Searching…',
+      'bookmarks': 'Bookmarks',
+      'noBookmarks': 'No bookmarks yet. Press the bookmark button to mark this spot.',
+      'addBookmark': 'Add bookmark',
+      'deleteBookmark': 'Delete bookmark',
+      'exportBookmarks': 'Export as Markdown',
+      'pagedMode': 'Paged',
+      'scrollMode': 'Scroll',
+      'coverPage': 'Cover page',
+      'showCover': 'Show',
+      'hideCover': 'Hide',
+      'startReading': 'Start reading',
       'readingProgress': 'Reading progress',
       'chapterShort': 'Ch {n}',
       'loading': 'Opening…',
@@ -149,6 +192,11 @@ window.__ModuleLoader__.load({
       'untitled': 'Untitled',
       'settings': 'Reading settings',
       'fontSize': 'Font size',
+      'fontFamily': 'Font',
+      'fontHost': 'Host',
+      'fontSans': 'Sans',
+      'fontSerif': 'Serif',
+      'fontMono': 'Mono',
       'lineHeight': 'Line height',
       'theme': 'Theme',
       'width': 'Measure',
@@ -166,6 +214,12 @@ window.__ModuleLoader__.load({
       'openFile': 'Open a file',
       'library': 'Ebooks in this workspace',
       'libraryEmpty': 'No ebooks found in this workspace',
+      'libraryFilter': 'Filter the library',
+      'libraryFilterHint': 'Filter by name…',
+      'libraryNoMatch': 'No books match that filter',
+      'sortRecent': 'Sort by recently read',
+      'sortName': 'Sort by name',
+      'sortToggle': 'Toggle sort order',
       'libraryScanning': 'Looking…',
       'pathPrompt': 'Path to an ebook',
       'pathPromptHint': 'Relative to the workspace, or an absolute path',
@@ -221,9 +275,14 @@ window.__ModuleLoader__.load({
 /* ------------------------------------------------------------------- body */
 .ebr_main { flex: 1 1 auto; display: flex; min-height: 0; position: relative; }
 
-.ebr_toc { flex: 0 0 auto; width: 44%; min-width: 120px; max-width: 260px; overflow-y: auto;
+/* The contents float over the text, never beside it: a sidebar is too narrow
+   to split in two without leaving a column too thin to read. */
+.ebr_toc { position: absolute; top: 0; left: 0; bottom: 0; z-index: 4;
+  width: min(86%, 280px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 6px 0 12px;
   border-right: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.16));
-  padding: 6px 0 12px; overscroll-behavior: contain; }
+  background: var(--dsw-alias-bg-layer-2, rgba(44,44,46,1));
+  box-shadow: var(--dsw-elevation-panel, 0 8px 24px rgba(0,0,0,.18)); }
 .ebr_tocRow { display: block; width: 100%; text-align: left; border: 0; background: transparent;
   color: var(--dsw-alias-label-secondary, inherit); font: inherit; font-size: 12px; line-height: 18px;
   padding: 4px 10px; cursor: pointer; border-radius: 0 6px 6px 0; white-space: nowrap;
@@ -314,6 +373,28 @@ window.__ModuleLoader__.load({
   display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600;
   line-height: 1; }
 .ebr_swatch[aria-pressed="true"] { outline: 2px solid var(--dsw-alias-link, #4d6bfe); outline-offset: 1px; }
+
+/* Search results: a scrollable list under the query field. */
+.ebr_searchPanel { width: min(300px, 94vw); }
+.ebr_searchResults { display: flex; flex-direction: column; gap: 2px; overflow-y: auto; min-height: 0; max-height: 46vh; }
+.ebr_searchRow { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
+  border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+  padding: 5px 6px; border-radius: 6px; }
+.ebr_searchRow:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12)); }
+.ebr_searchRow:focus-visible { outline: 2px solid var(--dsw-alias-link, #4d6bfe); outline-offset: -2px; }
+.ebr_searchTitle { font-size: 11px; font-weight: 600; color: var(--dsw-alias-label-secondary, inherit); }
+.ebr_searchExcerpt { font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1));
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ebr_bookmarkRow { display: flex; align-items: center; gap: 2px; }
+
+/* Opening cover */
+.ebr_cover { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 16px; padding: 24px; overflow-y: auto; text-align: center; }
+.ebr_coverImg { max-width: 100%; max-height: 60%; object-fit: contain;
+  box-shadow: var(--dsw-elevation-panel, 0 8px 24px rgba(0,0,0,.18)); }
+.ebr_coverFallback { font-size: 18px; font-weight: 600; }
+.ebr_coverMeta { display: flex; flex-direction: column; gap: 4px; }
+.ebr_coverTitle { font-size: 14px; font-weight: 600; }
 .ebr_seg { display: flex; border-radius: 7px; overflow: hidden;
   border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.2)); }
 .ebr_seg button { flex: 1 1 0; border: 0; background: transparent; color: inherit; cursor: pointer;
@@ -392,6 +473,23 @@ window.__ModuleLoader__.load({
     const LINE_HEIGHTS = [1.4, 1.55, 1.7, 1.85, 2.0, 2.2]
     const WIDTHS = ['narrow', 'normal', 'wide']
 
+    /**
+     * Reading fonts.
+     *
+     * Each entry is a CSS stack, and it inherits the host's own UI font first
+     * so "host" really means "whatever the user already chose in the app".
+     * The named families are generic CSS families plus common CJK faces: an
+     * explicit "Songti SC" is what makes Chinese prose render as a serif rather
+     * than whatever the OS default is.
+     */
+    const FONTS = {
+      host: null, // inherit: no override at all
+      sans: '"PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", system-ui, sans-serif',
+      serif: '"Songti SC", "SimSun", "Noto Serif CJK SC", "Source Han Serif SC", Georgia, serif',
+      mono: '"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace',
+    }
+    const FONT_KEYS = Object.keys(FONTS)
+
     /* ------------------------------------------------------- preferences */
 
     const PREFS_KEY = 'dsh-ebook-reader.prefs.v1'
@@ -399,7 +497,10 @@ window.__ModuleLoader__.load({
     function readPrefs() {
       // The contents start closed: at 300px wide, a 44% contents column leaves
       // barely 120px of prose, which is not a page anyone can read.
-      const fallback = { fontSize: 16, lineHeight: 1.75, theme: 'auto', width: 'normal', toc: false }
+      const fallback = {
+        fontSize: 16, lineHeight: 1.75, theme: 'auto', width: 'normal',
+        toc: false, font: 'host', paged: false, cover: true,
+      }
       try {
         const raw = window.localStorage.getItem(PREFS_KEY)
         if (raw === null) return fallback
@@ -410,6 +511,9 @@ window.__ModuleLoader__.load({
           theme: typeof parsed?.theme === 'string' && parsed.theme in THEMES ? parsed.theme : fallback.theme,
           width: WIDTHS.includes(parsed?.width) ? parsed.width : fallback.width,
           toc: typeof parsed?.toc === 'boolean' ? parsed.toc : fallback.toc,
+          font: FONT_KEYS.includes(parsed?.font) ? parsed.font : fallback.font,
+          paged: typeof parsed?.paged === 'boolean' ? parsed.paged : fallback.paged,
+          cover: typeof parsed?.cover === 'boolean' ? parsed.cover : fallback.cover,
         }
       } catch {
         return fallback
@@ -478,6 +582,57 @@ window.__ModuleLoader__.load({
       } catch {
         // Progress is a convenience; a full or blocked store must not break reading.
       }
+    }
+
+    /* ---------------------------------------------------------- bookmarks */
+
+    const BOOKMARK_KEY = 'dsh-ebook-reader.bookmarks.v1'
+
+    function readBookmarks() {
+      try {
+        const raw = window.localStorage.getItem(BOOKMARK_KEY)
+        const parsed = raw === null ? null : JSON.parse(raw)
+        return Array.isArray(parsed) ? parsed : []
+      } catch {
+        return []
+      }
+    }
+
+    /** Save one bookmark, keeping a book's marks ordered by chapter/position. */
+    function writeBookmark(mark) {
+      try {
+        const marks = readBookmarks().filter((entry) => entry.id !== mark.id)
+        marks.push(mark)
+        marks.sort((a, b) => a.path.localeCompare(b.path) || a.chapter - b.chapter || a.fraction - b.fraction)
+        window.localStorage.setItem(BOOKMARK_KEY, JSON.stringify(marks))
+      } catch {
+        // Bookmarks are a convenience; a blocked store must not break reading.
+      }
+    }
+
+    function removeBookmark(id) {
+      try {
+        window.localStorage.setItem(BOOKMARK_KEY, JSON.stringify(readBookmarks().filter((entry) => entry.id !== id)))
+      } catch {
+        // Ignore storage failures.
+      }
+    }
+
+    /** Export marks as Markdown, with the book title as a heading. */
+    function exportBookmarks(marks, t) {
+      const lines = [`# ${t('bookmarks')}`, '']
+      let current = null
+      for (const mark of marks.slice().sort((a, b) => a.path.localeCompare(b.path) || a.chapter - b.chapter)) {
+        if (mark.path !== current) {
+          current = mark.path
+          lines.push(`## ${mark.bookTitle ?? basenameOf(mark.path)}`, '')
+        }
+        const where = `${t('chapterShort').replace('{n}', String(mark.chapter + 1))} · ${Math.round(mark.fraction * 100)}%`
+        lines.push(mark.note
+          ? `- [${where}] ${mark.note}`
+          : `- ${where}`)
+      }
+      return lines.join('\n')
     }
 
     function clamp(value, low, high) {
@@ -841,6 +996,24 @@ window.__ModuleLoader__.load({
       const toc = await readEpubToc(bytes, entries, manifest, opfDir)
       const assets = collectAssets(bytes, entries, manifest, opfDir)
 
+      // The cover is declared either by <meta name="cover" content="id"> or by
+      // an item whose id/properties say "cover". Keeping it as a reference
+      // means the bytes are inflated only if the user actually shows the cover.
+      let coverId = firstMatch(opfXml, /<meta\b[^>]*name\s*=\s*["']cover["'][^>]*content\s*=\s*["']([^"']+)["']/i)
+      let coverItem = coverId !== null ? manifest.get(coverId) : undefined
+      if (coverItem === undefined) {
+        coverItem = [...manifest.values()].find((item) =>
+          /cover/i.test(item.id ?? '') || item.properties.split(/\s+/).includes('cover-image'))
+      }
+      const coverPath = coverItem !== undefined
+        ? resolveArchivePath(opfDir, coverItem.href).path
+        : undefined
+      const cover = coverPath !== undefined && assets.has(coverPath) ? coverPath : undefined
+
+      // Build the chapter list WITHOUT inflating their XHTML. An EPUB can have
+      // hundreds of spine documents; decoding them all at open time made the
+      // whole expanded tree live in memory at once. Each chapter keeps only
+      // its ZIP entry reference, and the book gets a bounded loader below.
       const chapters = []
       for (let index = 0; index < spine.length; index += 1) {
         const item = manifest.get(spine[index])
@@ -848,18 +1021,40 @@ window.__ModuleLoader__.load({
         const archivePath = resolveArchivePath(opfDir, item.href).path
         const entry = entries.get(archivePath)
         if (entry === undefined) continue
-        const raw = decodeText(await readZipEntry(bytes, entry))
-        const body = extractBody(raw)
         chapters.push({
           id: item.id || `spine-${index}`,
-          title: toc.titleOf(archivePath) ?? headingOf(body) ?? undefined,
+          // The book's own TOC names most chapters. Without one, the file name
+          // is an honest fallback; the real heading is discovered when the
+          // chapter is first opened and the title seat can refresh then.
+          title: toc.titleOf(archivePath) ?? basenameOf(archivePath) ?? undefined,
           level: toc.levelOf(archivePath) ?? 0,
-          html: body,
           archivePath,
+          _entry: entry,
         })
       }
 
       if (chapters.length === 0) throw new Error('no readable chapters in the spine')
+
+      // A small LRU of expanded chapters. Opening a chapter inflates just that
+      // entry and its neighbours stay hot; distant ones are evicted so a long
+      // book cannot grow memory without bound.
+      const cache = new Map()
+      const loadChapter = async (index) => {
+        const cached = cache.get(index)
+        if (cached !== undefined) {
+          // Refresh recency.
+          cache.delete(index)
+          cache.set(index, cached)
+          return cached
+        }
+        const chapter = chapters[index]
+        if (chapter === undefined) return {}
+        const raw = decodeText(await readZipEntry(bytes, chapter._entry))
+        const content = { html: extractBody(raw) }
+        cache.set(index, content)
+        if (cache.size > 10) cache.delete(cache.keys().next().value)
+        return content
+      }
 
       // Bind every TOC entry to the spine chapter that holds it.
       //
@@ -887,7 +1082,9 @@ window.__ModuleLoader__.load({
         author: author !== null ? decodeEntities(stripTags(author)).trim() : undefined,
         chapters,
         assets,
+        cover,
         toc: tocEntries,
+        loadChapter,
       }
     }
 
@@ -1037,6 +1234,137 @@ window.__ModuleLoader__.load({
       return type === 'BOOK' && creator === 'MOBI'
     }
 
+    /**
+     * Kindle HUFF/CDIC decompression (PalmDOC compression type 17480).
+     *
+     * Unlike PalmDOC's LZ77, this is a canonical Huffman code over a shared
+     * phrase dictionary: each variable-length code maps straight to a phrase
+     * index. The tables are big-endian and codes within a length run backwards
+     * (largest code -> phrase 0), which is the detail most implementations get
+     * wrong. Offsets used here are ABSOLUTE within record 0 (0x70/0x74); some
+     * references quote 0x60/0x64 relative to the start of the MOBI header.
+     *
+     * Ported from libmobi / KindleUnpack (see docs/HUFF-CDIC-NOTES.md).
+     */
+    class HuffCdicReader {
+      constructor() {
+        this.cache = null       // 256 decoded top-byte entries
+        this.mincode = []
+        this.maxcode = []
+        this.dictionary = []
+      }
+
+      /** Parse a HUFF record (magic "HUFF\0\0\0\x18"). */
+      loadHuff(huff) {
+        const view = new DataView(huff.buffer, huff.byteOffset, huff.byteLength)
+        if (huff.length < 24 || String.fromCharCode(huff[0], huff[1], huff[2], huff[3]) !== 'HUFF') {
+          throw new Error('invalid HUFF record')
+        }
+        const off1 = view.getUint32(8, false)
+        const off2 = view.getUint32(12, false)
+
+        this.cache = []
+        for (let i = 0; i < 256; i += 1) {
+          const v = view.getUint32(off1 + i * 4, false)
+          const codelen = v & 0x1f
+          const term = (v & 0x80) !== 0
+          const maxcode = (((v >>> 8) + 1) << (32 - codelen)) - 1
+          this.cache.push({ codelen, term, maxcode })
+        }
+
+        this.mincode = [0]
+        this.maxcode = [0]
+        for (let codelen = 1; codelen <= 32; codelen += 1) {
+          const min = view.getUint32(off2 + (codelen - 1) * 8, false)
+          const max = view.getUint32(off2 + (codelen - 1) * 8 + 4, false)
+          this.mincode.push(min << (32 - codelen))
+          this.maxcode.push(((max + 1) << (32 - codelen)) - 1)
+        }
+      }
+
+      /** Parse one CDIC record (magic "CDIC\0\0\0\x10"), appending phrases. */
+      loadCdic(cdic) {
+        const view = new DataView(cdic.buffer, cdic.byteOffset, cdic.byteLength)
+        if (cdic.length < 16 || String.fromCharCode(cdic[0], cdic[1], cdic[2], cdic[3]) !== 'CDIC') {
+          throw new Error('invalid CDIC record')
+        }
+        const phrases = view.getUint32(8, false)
+        const bits = view.getUint32(12, false)
+        const count = Math.min(1 << bits, phrases - this.dictionary.length)
+        for (let i = 0; i < count; i += 1) {
+          const offset = view.getUint16(16 + i * 2, false)
+          const at = 16 + offset
+          if (at + 2 > cdic.length) break
+          const flagWord = view.getUint16(at, false)
+          const length = flagWord & 0x7fff
+          const leaf = (flagWord & 0x8000) !== 0
+          this.dictionary.push({
+            bytes: cdic.subarray(at + 2, Math.min(cdic.length, at + 2 + length)),
+            leaf,
+          })
+        }
+      }
+
+      /** Expand one compressed record into a byte array. */
+      unpack(data, depth = 0) {
+        if (depth > 24 || this.cache === null) throw new Error('HUFF decompression limit')
+        const totalBits = data.length * 8
+        // A single bit cursor replaces libmobi's 64-bit window: JavaScript
+        // Numbers lose precision past 2^53, so shifting a 64-bit window is not
+        // safe. Reading 32 bits at the cursor is exact and equivalent.
+        let bit = 0
+        const out = []
+
+        for (;;) {
+          if (bit + 32 > totalBits) {
+            // Fewer than 32 bits remain; a partial read is still decodable.
+            if (bit >= totalBits) break
+          }
+          const code = this.read32(data, bit)
+          const entry = this.cache[code >>> 24]
+          if (entry === undefined) break
+          let codelen = entry.codelen
+          let maxcode = entry.maxcode
+          if (!entry.term) {
+            // mincode is stored in 32-bit space (already shifted), so the
+            // comparison is against the full code, as in libmobi/KindleUnpack.
+            while (codelen < 32 && code < this.mincode[codelen]) codelen += 1
+            maxcode = this.maxcode[codelen] ?? maxcode
+          }
+          if (codelen === 0 || codelen > 32 || bit + codelen > totalBits) break
+
+          bit += codelen
+          const index = (maxcode - code) >>> (32 - codelen)
+          const phrase = this.dictionary[index]
+          if (phrase === undefined) break
+          let bytes = phrase.bytes
+          if (!phrase.leaf) {
+            bytes = this.unpack(bytes, depth + 1)
+            phrase.bytes = bytes
+            phrase.leaf = true
+          }
+          out.push(bytes)
+        }
+
+        const size = out.reduce((sum, chunk) => sum + chunk.length, 0)
+        const result = new Uint8Array(size)
+        let at = 0
+        for (const chunk of out) { result.set(chunk, at); at += chunk.length }
+        return result
+      }
+
+      /** Read 32 big-endian bits starting at an arbitrary bit offset. */
+      read32(data, bitOffset) {
+        let value = 0
+        for (let i = 0; i < 32; i += 1) {
+          const at = bitOffset + i
+          const bit = at < 0 || at >= data.length * 8 ? 0 : (data[at >>> 3] >>> (7 - (at & 7))) & 1
+          value = value * 2 + bit
+        }
+        return value >>> 0
+      }
+    }
+
     function parseMobi(bytes, fallbackTitle) {
       const records = readRecordOffsets(bytes)
       if (records.length < 3) throw new Error('too few PalmDB records')
@@ -1054,29 +1382,46 @@ window.__ModuleLoader__.load({
       const header = readMobiHeader(bytes, records)
       const title = header?.fullName ?? fallbackTitle
 
-      if (compression === 17480) {
-        return {
-          format: 'mobi',
-          title,
-          author: header?.author,
-          chapters: [{
-            id: 'huff',
-            title,
-            level: 0,
-            empty: 'This AZW uses HUFF/CDIC compression, which this reader does not decode. Convert the book to EPUB to read it here.',
-          }],
-        }
+      if (compression !== 1 && compression !== 2 && compression !== 17480) {
+        throw new Error(`unknown PalmDOC compression ${compression}`)
       }
-      if (compression !== 1 && compression !== 2) throw new Error(`unknown PalmDOC compression ${compression}`)
 
       const chunks = []
-      const first = header?.textRecordStart ?? 2
-      for (let index = 0; index < textRecordCount; index += 1) {
-        const recordIndex = first + index
-        if (recordIndex >= records.length) break
-        const raw = sliceRecord(bytes, records, recordIndex)
-        if (raw.length === 0) continue
-        chunks.push(compression === 2 ? decompressPalmDoc(raw, textLength) : raw)
+      let first = header?.textRecordStart ?? 2
+      let reader = null
+
+      if (compression === 17480) {
+        // HUFF records live at the indices named in record 0 at absolute
+        // offsets 0x70 (huff index) and 0x74 (count). They sit among the text
+        // records, so the text records are the non-HUFF ones in that range.
+        const view0 = new DataView(record0.buffer, record0.byteOffset, record0.byteLength)
+        const huffIndex = record0.length >= 0x78 ? view0.getUint32(0x70, false) : 0
+        const huffCount = record0.length >= 0x78 ? view0.getUint32(0x74, false) : 0
+        if (huffCount === 0 || huffIndex >= records.length) {
+          throw new Error('this AZW names no HUFF/CDIC tables')
+        }
+        reader = new HuffCdicReader()
+        reader.loadHuff(sliceRecord(bytes, records, huffIndex))
+        for (let i = 1; i < huffCount; i += 1) {
+          const cdic = sliceRecord(bytes, records, huffIndex + i)
+          if (cdic.length > 0) reader.loadCdic(cdic)
+        }
+        // Text records precede the HUFF block. Some files place a few records
+        // after it too; gather both sides in order and skip the table records.
+        for (let index = 2; index < records.length; index += 1) {
+          if (index >= huffIndex && index < huffIndex + huffCount) continue
+          const raw = sliceRecord(bytes, records, index)
+          if (raw.length === 0) continue
+          chunks.push(reader.unpack(raw))
+        }
+      } else {
+        for (let index = 0; index < textRecordCount; index += 1) {
+          const recordIndex = first + index
+          if (recordIndex >= records.length) break
+          const raw = sliceRecord(bytes, records, recordIndex)
+          if (raw.length === 0) continue
+          chunks.push(compression === 2 ? decompressPalmDoc(raw, textLength) : raw)
+        }
       }
 
       let text = decodeText(concat(chunks))
@@ -1591,6 +1936,57 @@ window.__ModuleLoader__.load({
       return `${Math.round(bytes)} B`
     }
 
+    /**
+     * Search every chapter of a book for a literal phrase.
+     *
+     * HTML chapters are stripped to text first, so a match inside a tag or an
+     * attribute is not reported as prose. Each hit carries enough context to be
+     * useful in a result list and the exact offset used for highlighting.
+     * @param book - the parsed book.
+     * @param query - the phrase, case-insensitive.
+     * @param limit - the maximum number of results to return.
+     * @returns the matching rows.
+     */
+    async function searchBook(book, query, limit = 200) {
+      const needle = String(query ?? '').trim().toLowerCase()
+      if (needle === '' || book === null) return []
+      const results = []
+      for (let index = 0; index < book.chapters.length && results.length < limit; index += 1) {
+        const chapter = book.chapters[index]
+        // A lazy chapter has no content until asked; for a whole-book search
+        // every chapter must be materialised, but the book's own LRU evicts
+        // them as the scan proceeds so memory stays bounded.
+        const loaded = typeof book.loadChapter === 'function'
+          ? await book.loadChapter(index)
+          : { html: chapter.html, text: chapter.text }
+        const html = typeof loaded.html === 'string' ? loaded.html : ''
+        const raw = html !== '' ? stripTags(html) : (typeof loaded.text === 'string' ? loaded.text : '')
+        const text = raw.replace(/\s+/g, ' ')
+        const lower = text.toLowerCase()
+        let from = 0
+        for (;;) {
+          const at = lower.indexOf(needle, from)
+          if (at === -1) break
+          const start = Math.max(0, at - 24)
+          const end = Math.min(text.length, at + needle.length + 40)
+          results.push({
+            chapter: index,
+            title: chapter.title ?? `第 ${index + 1} 章`,
+            offset: at,
+            // A fraction of the chapter's text, used to scroll a result into
+            // view after switching chapters.
+            position: text.length > 0 ? at / text.length : 0,
+            before: start > 0 ? '…' : '',
+            after: end < text.length ? '…' : '',
+            excerpt: text.slice(start, end),
+          })
+          from = at + needle.length
+          if (results.length >= limit) break
+        }
+      }
+      return results
+    }
+
     /* -------------------------------------------------------- components */
 
     function BookIcon(props) {
@@ -1638,6 +2034,22 @@ window.__ModuleLoader__.load({
         h('path', { d: dir, stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
     }
 
+    function BookmarkIcon(props) {
+      const filled = props?.filled === true
+      return h('svg', { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', {
+          d: 'M4 2.5h8v11l-4-2.8-4 2.8z',
+          stroke: 'currentColor', strokeWidth: 1.3, strokeLinejoin: 'round',
+          fill: filled ? 'currentColor' : 'none',
+        }))
+    }
+
+    function SearchIcon() {
+      return h('svg', { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('circle', { cx: 7, cy: 7, r: 4.2, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', { d: 'M10.2 10.2 13.5 13.5', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' }))
+    }
+
     function LibraryIcon() {
       return h('svg', { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
         h('rect', { x: 2.2, y: 2.8, width: 3.1, height: 10.4, rx: 0.7, stroke: 'currentColor', strokeWidth: 1.2 }),
@@ -1673,9 +2085,9 @@ window.__ModuleLoader__.load({
     /**
      * The reading settings sheet.
      *
-     * These are the four things every reader adjusts — type size, leading, page
-     * colour, and measure — and nothing else, because a narrow sidebar punishes
-     * an elaborate settings panel more than a page does.
+     * The things every reader adjusts — face, type size, leading, page colour,
+     * and measure — and nothing else, because a narrow sidebar punishes an
+     * elaborate settings panel more than a page does.
      */
     function Settings(props) {
       const { prefs, onChange, t } = props
@@ -1711,6 +2123,15 @@ window.__ModuleLoader__.load({
             decrementLabel: t('fontSmaller'),
             incrementLabel: t('fontLarger'),
           })),
+        h(Field, { label: t('fontFamily') },
+          h('div', { className: 'ebr_seg' },
+            FONT_KEYS.map((key) =>
+              h('button', {
+                key,
+                type: 'button',
+                'aria-pressed': prefs.font === key,
+                onClick: () => onChange({ font: key }),
+              }, t(`font${key.charAt(0).toUpperCase()}${key.slice(1)}`))))),
         h(Field, { label: t('lineHeight') },
           h(Stepper, {
             value: prefs.lineHeight.toFixed(2),
@@ -1742,7 +2163,31 @@ window.__ModuleLoader__.load({
                 type: 'button',
                 'aria-pressed': prefs.width === width,
                 onClick: () => onChange({ width }),
-              }, t(`width${width.charAt(0).toUpperCase()}${width.slice(1)}`))))))
+              }, t(`width${width.charAt(0).toUpperCase()}${width.slice(1)}`))))),
+        h(Field, { label: t('pagedMode') },
+          h('div', { className: 'ebr_seg' },
+            h('button', {
+              type: 'button',
+              'aria-pressed': !prefs.paged,
+              onClick: () => onChange({ paged: false }),
+            }, t('scrollMode')),
+            h('button', {
+              type: 'button',
+              'aria-pressed': prefs.paged,
+              onClick: () => onChange({ paged: true }),
+            }, t('pagedMode')))),
+        h(Field, { label: t('coverPage') },
+          h('div', { className: 'ebr_seg' },
+            h('button', {
+              type: 'button',
+              'aria-pressed': prefs.cover,
+              onClick: () => onChange({ cover: true }),
+            }, t('showCover')),
+            h('button', {
+              type: 'button',
+              'aria-pressed': !prefs.cover,
+              onClick: () => onChange({ cover: false }),
+            }, t('hideCover')))))
     }
 
     function nearest(list, value) {
@@ -1758,7 +2203,144 @@ window.__ModuleLoader__.load({
       return best
     }
 
-    /** The contents list. */
+    /**
+     * Full-text search over the loaded book.
+     *
+     * Results are computed on each query change rather than on a timer: a book
+     * has at most a few thousand chapters and the search is a plain substring
+     * scan, so there is nothing to debounce but the typing itself.
+     */
+    function SearchPanel(props) {
+      const { book, query, onQuery, onSelect, onClose, t } = props
+      const [results, setResults] = React.useState([])
+      const [searching, setSearching] = React.useState(false)
+
+      React.useEffect(() => {
+        let active = true
+        setSearching(true)
+        void searchBook(book, query).then((found) => {
+          if (active) { setResults(found); setSearching(false) }
+        }, () => {
+          if (active) { setResults([]); setSearching(false) }
+        })
+        return () => { active = false }
+      }, [book, query])
+
+      const needle = query.trim()
+
+      return h('div', { className: 'ebr_panel ebr_searchPanel', role: 'group', 'aria-label': t('search') },
+        h('div', { className: 'ebr_row', style: { justifyContent: 'space-between' } },
+          h('span', { className: 'ebr_label' }, t('search')),
+          h('button', {
+            type: 'button', className: 'ebr_btn', 'aria-label': t('closeSettings'),
+            title: t('closeSettings'), onClick: onClose,
+          }, '×')),
+        h('div', { className: 'ebr_path' },
+          h('input', {
+            className: 'ebr_input',
+            placeholder: t('searchHint'),
+            'aria-label': t('search'),
+            autoFocus: true,
+            value: query,
+            onChange: (event) => onQuery(event.target.value),
+          })),
+        needle === ''
+          ? h('div', { className: 'ebr_tocEmpty' }, t('searchHint'))
+          : searching
+            ? h('div', { className: 'ebr_notice' },
+                h('span', { className: 'ebr_row' }, h('span', { className: 'ebr_spin' }), t('searching')))
+            : results.length === 0
+              ? h('div', { className: 'ebr_tocEmpty' }, t('searchNoResults'))
+            : h('div', { className: 'ebr_searchResults' },
+                h('div', { className: 'ebr_label' }, t('searchCount').replace('{n}', String(results.length))),
+                results.map((hit, index) =>
+                  h('button', {
+                    key: `${hit.chapter}:${hit.offset}:${index}`,
+                    type: 'button',
+                    className: 'ebr_searchRow',
+                    onClick: () => onSelect(hit.chapter, hit.position),
+                  },
+                    h('span', { className: 'ebr_searchTitle' }, hit.title),
+                    h('span', { className: 'ebr_searchExcerpt' },
+                      hit.before, hit.excerpt, hit.after)))))
+    }
+
+    /**
+     * An opening cover page.
+     *
+     * The image is loaded from the book's own archive through the same
+     * asset/Blob path as inline illustrations, so it never fetches a URL. It is
+     * a separate first page, dismissed by any navigation, not a chapter.
+     */
+    function CoverPage(props) {
+      const { book, onDismiss, t } = props
+      const asset = book.cover !== undefined ? book.assets?.get(book.cover) : undefined
+      const [url, setUrl] = React.useState(null)
+
+      React.useEffect(() => {
+        if (asset === undefined) return undefined
+        let active = true
+        let created
+        void asset.loadBytes().then((data) => {
+          if (!active || data === undefined) return
+          created = URL.createObjectURL(new Blob([data], { type: asset.type }))
+          setUrl(created)
+        }, () => {})
+        return () => {
+          active = false
+          if (created !== undefined) URL.revokeObjectURL(created)
+        }
+      }, [asset])
+
+      return h('div', { className: 'ebr_cover' },
+        url !== null
+          ? h('img', { className: 'ebr_coverImg', src: url, alt: book.title ?? '' })
+          : h('div', { className: 'ebr_coverFallback' }, book.title ?? ''),
+        h('div', { className: 'ebr_coverMeta' },
+          h('div', { className: 'ebr_coverTitle' }, book.title ?? ''),
+          book.author !== undefined ? h('div', { className: 'ebr_sub' }, book.author) : null),
+        h('button', { type: 'button', className: 'ebr_btn', onClick: onDismiss }, t('startReading')))
+    }
+
+    /**
+     * Bookmarks list for the current book.
+     *
+     * A mark stores a chapter and a fraction, never a pixel offset, so it
+     * remains valid after the font or sidebar width changes. Notes are optional
+     * and the whole set can be exported as Markdown.
+     */
+    function BookmarkPanel(props) {
+      const { marks, onJump, onDelete, onExport, onClose, t } = props
+      return h('div', { className: 'ebr_panel ebr_searchPanel', role: 'group', 'aria-label': t('bookmarks') },
+        h('div', { className: 'ebr_row', style: { justifyContent: 'space-between' } },
+          h('span', { className: 'ebr_label' }, t('bookmarks')),
+          h('button', {
+            type: 'button', className: 'ebr_btn', 'aria-label': t('closeSettings'),
+            title: t('closeSettings'), onClick: onClose,
+          }, '×')),
+        marks.length === 0
+          ? h('div', { className: 'ebr_tocEmpty' }, t('noBookmarks'))
+          : h('div', { className: 'ebr_searchResults' },
+              marks.map((mark) =>
+                h('div', { key: mark.id, className: 'ebr_bookmarkRow' },
+                  h('button', {
+                    type: 'button', className: 'ebr_searchRow', style: { flex: '1 1 auto' },
+                    onClick: () => onJump(mark),
+                  },
+                    h('span', { className: 'ebr_searchTitle' },
+                      `${t('chapterShort').replace('{n}', String(mark.chapter + 1))} · ${Math.round(mark.fraction * 100)}%`),
+                    mark.note ? h('span', { className: 'ebr_searchExcerpt' }, mark.note) : null),
+                  h('button', {
+                    type: 'button', className: 'ebr_btn', 'aria-label': t('deleteBookmark'),
+                    title: t('deleteBookmark'), onClick: () => onDelete(mark.id),
+                  }, '×')))),
+        h('div', { className: 'ebr_row', style: { marginTop: 6, gap: 8 } },
+          h('button', {
+            type: 'button', className: 'ebr_btn', disabled: marks.length === 0,
+            onClick: onExport,
+          }, t('exportBookmarks'))))
+    }
+
     /**
      * Table of contents.
      *
@@ -1926,6 +2508,9 @@ window.__ModuleLoader__.load({
       const path = props.path
 
       const [state, setState] = React.useState({ status: 'loading' })
+      // The rendered chapter's content, loaded on demand for lazy formats.
+      // Formats with all chapters in memory simply resolve immediately.
+      const [loaded, setLoaded] = React.useState(null)
       const [prefs, setPrefs] = React.useState(readPrefs)
       const [showSettings, setShowSettings] = React.useState(false)
       const [showToc, setShowToc] = React.useState(prefs.toc)
@@ -1934,9 +2519,18 @@ window.__ModuleLoader__.load({
       // element to land on is kept separately from the chapter index, so a
       // later click on the same chapter still lands on the right section.
       const [fragment, setFragment] = React.useState('')
+      // A search hit lands at a position given as a fraction of the chapter,
+      // not an element id. It is consumed by the landing effect and then reset.
+      const [pendingFraction, setPendingFraction] = React.useState(undefined)
       const [collapsedToc, setCollapsedToc] = React.useState(() => new Set())
       const [attempt, setAttempt] = React.useState(0)
       const [showLibrary, setShowLibrary] = React.useState(false)
+      const [showSearch, setShowSearch] = React.useState(false)
+      const [showBookmarks, setShowBookmarks] = React.useState(false)
+      const [bookmarks, setBookmarks] = React.useState(readBookmarks)
+      // The cover is shown once per book open, never on a resume.
+      const [showCover, setShowCover] = React.useState(false)
+      const [searchQuery, setSearchQuery] = React.useState('')
       // The fraction of the current chapter scrolled through, 0..1. It is a
       // state rather than a ref because the progress bar renders it.
       const [fraction, setFraction] = React.useState(0)
@@ -1986,9 +2580,11 @@ window.__ModuleLoader__.load({
               setIndex(saved.chapter)
               setFraction(saved.fraction)
               setFragment('')
+              setShowCover(false)
             } else {
               setIndex(0)
               setFraction(0)
+              setShowCover(prefs.cover && book.cover !== undefined)
             }
             setState({ status: 'ready', book })
           } catch (error) {
@@ -2010,6 +2606,29 @@ window.__ModuleLoader__.load({
       const book = state.status === 'ready' ? state.book : null
       const chapters = book?.chapters ?? []
       const chapter = chapters[index]
+
+      // Materialise the current chapter. EPUB keeps its XHTML compressed in
+      // the archive until this point; every other format already holds the
+      // content, so this is a single synchronous step for them.
+      React.useEffect(() => {
+        if (book === null || chapter === undefined) {
+          setLoaded(null)
+          return undefined
+        }
+        let active = true
+        setLoaded(null)
+        if (typeof book.loadChapter === 'function') {
+          void book.loadChapter(index).then((content) => {
+            if (active) setLoaded(content)
+          }, () => {
+            if (active) setLoaded({})
+          })
+        } else {
+          // Already-in-memory formats: chapters carry html/text themselves.
+          setLoaded({ html: chapter.html, text: chapter.text })
+        }
+        return () => { active = false }
+      }, [book, index, chapter])
 
       /**
        * Resolve a chapter's `src` to an asset.
@@ -2049,20 +2668,45 @@ window.__ModuleLoader__.load({
           }
         } else {
           // A saved fraction is relative to the scrollable height, which is why
-          // it survives a font-size or width change. At the top it is 0.
+          // it survives a font-size or width change. A search hit supplies its
+          // own fraction; otherwise the remembered one is used.
           const range = page.scrollHeight - page.clientHeight
-          page.scrollTop = range > 0 ? range * fraction : 0
+          const target = pendingFraction !== undefined ? pendingFraction : fraction
+          page.scrollTop = range > 0 ? range * target : 0
+          if (pendingFraction !== undefined) setPendingFraction(undefined)
         }
         // Browsers dispatch the scroll event asynchronously, after this effect
         // returns. Clear the flag on the next frame rather than immediately.
         const handle = requestAnimationFrame(() => { restoringScroll.current = false })
         return () => cancelAnimationFrame(handle)
-      }, [index, fragment, state.status])
+      }, [index, fragment, state.status, pendingFraction])
 
       const go = React.useCallback((next, nextFragment = '') => {
         setIndex((current) => clamp(next, 0, Math.max(0, chapters.length - 1)))
         setFragment(nextFragment)
       }, [chapters.length])
+
+      /**
+       * Move one "page" forward or back.
+       *
+       * Paged mode advances by a viewport height inside the current chapter and
+       * only moves to the next chapter at its edges; scroll mode keeps the
+       * chapter arrows and turns by chapter as before.
+       */
+      const turnPage = React.useCallback((direction) => {
+        const page = pageRef.current
+        if (page === null) return
+        if (!prefs.paged) {
+          go(index + direction)
+          return
+        }
+        const step = Math.max(120, page.clientHeight - 48)
+        const next = page.scrollTop + direction * step
+        const max = page.scrollHeight - page.clientHeight
+        if (next < 0) go(index - 1)
+        else if (next > max) go(index + 1)
+        else page.scrollTo({ top: next, behavior: 'auto' })
+      }, [prefs.paged, index, go])
 
       // Track how far through the chapter the reader is, and remember it. A
       // scroll event fires often, but the state write is cheap and the storage
@@ -2101,6 +2745,8 @@ window.__ModuleLoader__.load({
       const readStyle = {
         '--ebr-font-size': `${prefs.fontSize}px`,
         '--ebr-line-height': String(prefs.lineHeight),
+        // `host` leaves font-family untouched so the host's own choice wins.
+        fontFamily: FONTS[prefs.font] ?? FONTS.host,
       }
       const isPdf = book !== null && book.format === 'pdf'
 
@@ -2122,6 +2768,35 @@ window.__ModuleLoader__.load({
             },
           }, h(TocIcon)),
           isPdf ? null : h('button', {
+            type: 'button', className: 'ebr_btn', title: t('search'), 'aria-label': t('search'),
+            'aria-pressed': showSearch,
+            onClick: () => setShowSearch((current) => !current),
+          }, h(SearchIcon)),
+          isPdf ? null : h('button', {
+            type: 'button', className: 'ebr_btn', title: t('addBookmark'), 'aria-label': t('addBookmark'),
+            onClick: () => {
+              const mark = {
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                path,
+                bookTitle: book?.title ?? titleOfPath(path),
+                chapter: index,
+                fraction: Math.round(fraction * 1000) / 1000,
+                note: '',
+                createdAt: Date.now(),
+              }
+              writeBookmark(mark)
+              setBookmarks(readBookmarks())
+            },
+          }, h(BookmarkIcon)),
+          isPdf ? null : h('button', {
+            type: 'button', className: 'ebr_btn', title: t('bookmarks'), 'aria-label': t('bookmarks'),
+            'aria-pressed': showBookmarks,
+            onClick: () => {
+              setBookmarks(readBookmarks())
+              setShowBookmarks((current) => !current)
+            },
+          }, h(BookmarkIcon, { filled: true })),
+          isPdf ? null : h('button', {
             type: 'button', className: 'ebr_btn', title: t('settings'), 'aria-label': t('settings'),
             'aria-pressed': showSettings,
             onClick: () => setShowSettings((current) => !current),
@@ -2135,11 +2810,11 @@ window.__ModuleLoader__.load({
           }, h(LibraryIcon)),
           h('button', {
             type: 'button', className: 'ebr_btn', title: t('prev'), 'aria-label': t('prev'),
-            disabled: index <= 0 || showLibrary || isPdf, onClick: () => go(index - 1),
+            disabled: !isPdf && (index <= 0 || showLibrary), onClick: () => turnPage(-1),
           }, h(ChevronIcon, { dir: 'left' })),
           h('button', {
             type: 'button', className: 'ebr_btn', title: t('next'), 'aria-label': t('next'),
-            disabled: index >= chapters.length - 1 || showLibrary || isPdf, onClick: () => go(index + 1),
+            disabled: !isPdf && (index >= chapters.length - 1 || showLibrary), onClick: () => turnPage(1),
           }, h(ChevronIcon)),
           h('button', {
             type: 'button', className: 'ebr_btn', title: t('reload'), 'aria-label': t('reload'),
@@ -2181,6 +2856,8 @@ window.__ModuleLoader__.load({
         // something they already opened here.
         body = h('div', { className: 'ebr_main' },
           h(PdfFrame, { t, bytes: book.pdfBytes, registerUrl: (url) => objectUrls.current.push(url) }))
+      } else if (book !== null && showCover && book.cover !== undefined) {
+        body = h(CoverPage, { book, t, onDismiss: () => setShowCover(false) })
       } else {
         body = h('div', { className: 'ebr_main' },
           showToc ? h(Toc, {
@@ -2203,12 +2880,17 @@ window.__ModuleLoader__.load({
               className: `ebr_pageInner ebr_pageInner--${prefs.width}`,
               style: { ...surfaceStyle, ...readStyle },
             },
-            h(ChapterBody, {
-              chapter: chapter ?? { id: 'none', empty: '' },
-              assetOf,
-              t,
-              className: 'ebr_read',
-            }))))
+            loaded === null
+              ? h('div', { className: 'ebr_notice' },
+                  h('span', { className: 'ebr_row' }, h('span', { className: 'ebr_spin' }), t('loading')))
+              : h(ChapterBody, {
+                  chapter: chapter === undefined
+                    ? { id: 'none', empty: '' }
+                    : { ...chapter, html: loaded.html, text: loaded.text },
+                  assetOf,
+                  t,
+                  className: 'ebr_read',
+                }))))
       }
 
       // The progress rail belongs between the header and the page: it is part
@@ -2229,7 +2911,38 @@ window.__ModuleLoader__.load({
               `${t('chapterShort').replace('{n}', String(index + 1))} / ${chapters.length} · ${Math.round(fraction * 100)}%`))
         : null
 
-      return h('div', { className: 'ebr' },
+      // Keyboard navigation is scoped to the reader: a key is handled only
+      // when focus is inside it, so typing in DSH's composer is unaffected.
+      const onKeyDown = (event) => {
+        if (event?.key === 'Escape') {
+          if (showSettings) setShowSettings(false)
+          else if (showSearch) setShowSearch(false)
+          else if (showBookmarks) setShowBookmarks(false)
+          else if (showToc) setShowToc(false)
+          else return
+          event.preventDefault?.()
+          return
+        }
+        if (showLibrary || showSettings || showSearch || showBookmarks || state.status !== 'ready') return
+        const typing = event?.target?.tagName === 'INPUT' || event?.target?.tagName === 'TEXTAREA'
+        if (typing) return
+        if (event?.key === 'ArrowLeft' || event?.key === 'PageUp') {
+          event.preventDefault?.()
+          turnPage(-1)
+        } else if (event?.key === 'ArrowRight' || event?.key === 'PageDown') {
+          event.preventDefault?.()
+          turnPage(1)
+        } else if (event?.key === ' ' && !isPdf) {
+          event.preventDefault?.()
+          turnPage(event.shiftKey ? -1 : 1)
+        }
+      }
+
+      return h('div', {
+        className: 'ebr',
+        tabIndex: -1,
+        onKeyDown,
+      },
         head,
         progressRail,
         showSettings
@@ -2238,6 +2951,51 @@ window.__ModuleLoader__.load({
               t,
               onChange: (patch) => setPrefs((current) => ({ ...current, ...patch })),
               onClose: () => setShowSettings(false),
+            })
+          : null,
+        showSearch && book !== null
+          ? h(SearchPanel, {
+              book,
+              query: searchQuery,
+              t,
+              onQuery: setSearchQuery,
+              onClose: () => setShowSearch(false),
+              onSelect: (chapter, position) => {
+                setShowSearch(false)
+                setFragment('')
+                setPendingFraction(position)
+                setIndex(chapter)
+              },
+            })
+          : null,
+        showBookmarks && book !== null
+          ? h(BookmarkPanel, {
+              marks: bookmarks.filter((mark) => mark.path === path),
+              t,
+              onClose: () => setShowBookmarks(false),
+              onJump: (mark) => {
+                setShowBookmarks(false)
+                setShowLibrary(false)
+                setFragment('')
+                setPendingFraction(mark.fraction)
+                setIndex(mark.chapter)
+              },
+              onDelete: (id) => {
+                removeBookmark(id)
+                setBookmarks(readBookmarks())
+              },
+              onExport: () => {
+                const text = exportBookmarks(bookmarks, t)
+                const blob = new Blob([text], { type: 'text/markdown;charset=utf-8' })
+                const url = URL.createObjectURL(blob)
+                objectUrls.current.push(url)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = 'ebook-bookmarks.md'
+                document.body.appendChild(a)
+                a.click()
+                a.remove()
+              },
             })
           : null,
         body)
@@ -2313,6 +3071,8 @@ window.__ModuleLoader__.load({
       const [entries, setEntries] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [typed, setTyped] = React.useState('')
+      const [filter, setFilter] = React.useState('')
+      const [sort, setSort] = React.useState('recent')
 
       React.useEffect(() => {
         const controller = new AbortController()
@@ -2329,6 +3089,22 @@ window.__ModuleLoader__.load({
       }, [sessionId])
 
       const open = (path) => onOpenResource?.(fileAddressFor(sessionId, path))
+
+      // Filter by name, then sort. "Recent" uses the timestamp already stored
+      // with reading progress, so a book the user was just reading floats to
+      // the top without a second persistence mechanism.
+      const progress = readProgressTable()
+      const needle = filter.trim().toLowerCase()
+      const shown = (entries ?? [])
+        .filter((entry) => needle === '' || entry.name.toLowerCase().includes(needle))
+        .slice()
+        .sort((left, right) => {
+          if (sort === 'name') return left.name.localeCompare(right.name)
+          const a = progress[left.path]?.updatedAt ?? 0
+          const b = progress[right.path]?.updatedAt ?? 0
+          if (a !== b) return b - a
+          return left.name.localeCompare(right.name)
+        })
 
       return h('div', { className: 'ebr' },
         h('div', { className: 'ebr_head' },
@@ -2350,20 +3126,40 @@ window.__ModuleLoader__.load({
               disabled: typed.trim() === '',
               onClick: () => open(typed.trim()),
             }, t('go'))),
+          h('div', { className: 'ebr_path', style: { marginTop: 6 } },
+            h('input', {
+              className: 'ebr_input',
+              placeholder: t('libraryFilterHint'),
+              'aria-label': t('libraryFilter'),
+              value: filter,
+              onChange: (event) => setFilter(event.target.value),
+            }),
+            h('button', {
+              type: 'button', className: 'ebr_btn',
+              title: sort === 'recent' ? t('sortRecent') : t('sortName'),
+              'aria-label': t('sortToggle'),
+              onClick: () => setSort((current) => current === 'recent' ? 'name' : 'recent'),
+            }, sort === 'recent' ? '🕘' : 'A⅍')),
           error !== null ? h('div', { className: 'ebr_notice ebr_error' }, error) : null,
           entries === null
             ? h('div', { className: 'ebr_notice' },
                 h('span', { className: 'ebr_row' }, h('span', { className: 'ebr_spin' }), t('libraryScanning')))
-            : entries.length === 0
-              ? h('div', { className: 'ebr_tocEmpty' }, t('libraryEmpty'))
-              : entries.map((entry) =>
-                  h('button', {
+            : shown.length === 0
+              ? h('div', { className: 'ebr_tocEmpty' },
+                  needle === '' ? t('libraryEmpty') : t('libraryNoMatch'))
+              : shown.map((entry) => {
+                  const saved = progress[entry.path]
+                  return h('button', {
                     key: entry.path, type: 'button', className: 'ebr_libRow',
                     title: entry.path,
                     onClick: () => open(entry.path),
                   },
-                  h('span', { className: 'ebr_libName' }, entry.name),
-                  h('span', { className: 'ebr_libKind' }, PARSE_SUFFIXES[suffixOf(entry.name)] ?? '')))))
+                    h('span', { className: 'ebr_libName' }, entry.name),
+                    saved !== undefined
+                      ? h('span', { className: 'ebr_libKind' }, `${Math.round((saved.fraction ?? 0) * 100)}%`)
+                      : null,
+                    h('span', { className: 'ebr_libKind' }, PARSE_SUFFIXES[suffixOf(entry.name)] ?? ''))
+                })))
     }
 
     /** The chip title: the file's own name, so two books never look identical. */
