@@ -1,0 +1,15 @@
+# dsh-ebook-reader：右侧栏电子书阅读器
+#
+# 宿主端只做两件事：解析会话工作目录、按路径流式读取文件字节。
+# 解析与渲染全部在浏览器侧完成，因此任何格式都不会上传到网络。
+#
+# maxFileBytes：单本电子书的字节上限（默认 128 MiB）。
+#   超过上限的请求会返回 413，并在阅读器里显示为一条错误提示。
+# allowedRoots：额外的可读目录白名单（绝对路径）。
+#   留空时，相对路径按当前会话的工作目录解析，绝对路径直接读取。
+- insert:
+    - id: dsh-ebook-reader
+      name: dsh-ebook-reader
+      config:
+        maxFileBytes: 134217728
+        allowedRoots: []

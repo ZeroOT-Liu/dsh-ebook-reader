@@ -1,0 +1,42 @@
+{
+  "name": "dsh-ebook-reader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "在右侧栏阅读电子书：EPUB / MOBI / AZW3 / FB2 / TXT，带目录、字号、行距与背景主题",
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "lib",
+    "locale",
+    "icon.svg",
+    "docs",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "meta": {
+    "title": "电子书阅读器",
+    "description": "在右侧栏直接阅读 EPUB、MOBI、AZW3、FB2 与 TXT 电子书，支持章节目录跳转、字号行距调节和多套背景配色。",
+    "detail": "docs/DETAIL.md"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  }
+}

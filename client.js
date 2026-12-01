@@ -1,0 +1,2472 @@
+/**
+ * Client half of the ebook reader: one right-Sidebar tab type.
+ *
+ * The type reaches the Sidebar through its public path only — the definition
+ * into `ctx.sidebarRightTabs`, the body into the keyed `sidebar.right.pane.tab`
+ * seat, the chip title into `sidebar.right.pane.tab.title` — exactly as the
+ * shipped `text` preview does. Nothing here reaches into the Sidebar's store,
+ * its panes, or its history.
+ *
+ * Everything a book needs is done in this file:
+ *
+ *   - the container layers (ZIP central directory + `DecompressionStream`,
+ *     PalmDB/PalmDOC) because no browser API opens those formats;
+ *   - the parsers, which all produce the same ordered chapter list;
+ *   - the reading surface, which is the only part a user sees.
+ *
+ * Formats are recognised by their bytes first and their suffix second, since a
+ * `.txt` renamed from `.epub` is common and a suffix proves nothing.
+ *
+ * The file's bytes come from this plugin's own host route, which resolves a
+ * session-relative path and streams the file. Nothing is uploaded anywhere.
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-ebook-reader',
+  factory: (require) => {
+    const React = require('react')
+    const h = React.createElement
+
+    const NS = 'dsh-ebook-reader'
+
+    /** This implementation's identity in the tab system. */
+    const ID = 'dsh-ebook-reader'
+    /** The tab kind; a page type opened by kind. */
+    const KIND = 'ebook'
+    /** Addresses this type claims: every file address, so the reader wins a book. */
+    const PATTERNS = ['dsh-resource://file/[\\s\\S]+']
+
+    const FILE_ROUTE = '/api/dsh-ebook-reader/file'
+    const LIST_ROUTE = '/api/dsh-ebook-reader/list'
+
+    /**
+     * Suffixes this type CLAIMS, with the label the UI shows.
+     *
+     * Claiming is the consequential list: an `extension`-band type outranks every
+     * viewer DSH ships, so anything named here opens in this reader instead of
+     * whatever opened it before. That is why `.md` and `.pdf` are absent —
+     * Markdown has a good shipped preview and a PDF has a better one, and taking
+     * either over would make ordinary documents worse to satisfy a book that
+     * happens to use the same suffix. `.txt` stays because a plain-text book IS
+     * the case the reader exists for.
+     */
+    const CLAIM_SUFFIXES = {
+      '.epub': 'EPUB',
+      '.mobi': 'MOBI',
+      '.azw': 'AZW',
+      '.azw3': 'AZW3',
+      '.prc': 'MOBI',
+      '.pdb': 'MOBI',
+      '.fb2': 'FB2',
+      '.txt': 'TXT',
+    }
+
+    /**
+     * Suffixes the PARSER understands, which is a superset of the claimed ones.
+     *
+     * `.md` and `.pdf` appear here because a book can be reached by name from the
+     * reader's own library or path field, where claiming a link was never the
+     * question.
+     */
+    const PARSE_SUFFIXES = {
+      ...CLAIM_SUFFIXES,
+      '.md': 'Markdown',
+      '.markdown': 'Markdown',
+      '.text': 'TXT',
+      '.pdf': 'PDF',
+    }
+
+    /* ------------------------------------------------------------- copy */
+
+    const zh = {
+      'guide.title': '电子书',
+      'guide.description': '在右侧栏阅读 EPUB、MOBI、AZW3、FB2 与 TXT',
+      'toc': '目录',
+      'tocEmpty': '这本书没有目录',
+      'tocToggle': '显示／隐藏目录',
+      'tocExpand': '展开子目录',
+      'tocCollapse': '收起子目录',
+      'readingProgress': '阅读进度',
+      'chapterShort': '第{n}章',
+      'loading': '正在打开…',
+      'loadFailed': '打开失败',
+      'emptyChapter': '这一章没有内容',
+      'chapter': '第 {n} 章',
+      'untitled': '未命名',
+      'settings': '阅读设置',
+      'fontSize': '字号',
+      'lineHeight': '行距',
+      'theme': '配色',
+      'width': '版心',
+      'themePaper': '纸白',
+      'themeSepia': '米黄',
+      'themeNight': '夜间',
+      'themeInk': '墨黑',
+      'themeAuto': '跟随主题',
+      'widthNarrow': '窄',
+      'widthNormal': '标准',
+      'widthWide': '宽',
+      'prev': '上一章',
+      'next': '下一章',
+      'reload': '重新打开',
+      'openFile': '打开文件',
+      'library': '工作区里的电子书',
+      'libraryEmpty': '工作区里没有找到电子书',
+      'libraryScanning': '正在查找…',
+      'pathPrompt': '输入电子书路径',
+      'pathPromptHint': '相对于工作区，或填绝对路径',
+      'go': '打开',
+      'drm': '这本书有 DRM 保护，无法读取',
+      'pdfNote': 'PDF 使用浏览器内置查看器，字号与配色由浏览器控制',
+      'closeSettings': '关闭设置',
+      'lineHeightTighter': '收紧行距',
+      'lineHeightLooser': '放宽行距',
+      'retry': '重试',
+      'fontSmaller': '减小字号',
+      'fontLarger': '放大字号',
+      'errNotFound': '找不到这个文件，可能已被移动或删除。',
+      'errNotAFile': '这个路径不是文件。',
+      'errTooLarge': '这本书太大了，超出了单本大小上限。',
+      'errTooLargeWith': '这本书超过了单本 {size} 的上限。',
+      'errOutsideRoots': '这个路径不在允许读取的目录里。',
+      'errNoWorkspace': '当前会话没有工作目录，请改用绝对路径。',
+      'errNotEpub': '这个文件不是完好的 EPUB 包。',
+    }
+
+    const en = {
+      'guide.title': 'Ebook',
+      'guide.description': 'Read EPUB, MOBI, AZW3, FB2 and TXT in the sidebar',
+      'toc': 'Contents',
+      'tocEmpty': 'This book has no table of contents',
+      'tocToggle': 'Show or hide the contents',
+      'tocExpand': 'Expand sub-sections',
+      'tocCollapse': 'Collapse sub-sections',
+      'readingProgress': 'Reading progress',
+      'chapterShort': 'Ch {n}',
+      'loading': 'Opening…',
+      'loadFailed': 'Could not open',
+      'emptyChapter': 'This chapter is empty',
+      'chapter': 'Chapter {n}',
+      'untitled': 'Untitled',
+      'settings': 'Reading settings',
+      'fontSize': 'Font size',
+      'lineHeight': 'Line height',
+      'theme': 'Theme',
+      'width': 'Measure',
+      'themePaper': 'Paper',
+      'themeSepia': 'Sepia',
+      'themeNight': 'Night',
+      'themeInk': 'Ink',
+      'themeAuto': 'Follow theme',
+      'widthNarrow': 'Narrow',
+      'widthNormal': 'Normal',
+      'widthWide': 'Wide',
+      'prev': 'Previous chapter',
+      'next': 'Next chapter',
+      'reload': 'Reopen',
+      'openFile': 'Open a file',
+      'library': 'Ebooks in this workspace',
+      'libraryEmpty': 'No ebooks found in this workspace',
+      'libraryScanning': 'Looking…',
+      'pathPrompt': 'Path to an ebook',
+      'pathPromptHint': 'Relative to the workspace, or an absolute path',
+      'go': 'Open',
+      'drm': 'This book is DRM-protected and cannot be read',
+      'pdfNote': 'PDF uses the browser viewer; its font and colours are not controlled here',
+      'closeSettings': 'Close settings',
+      'lineHeightTighter': 'Tighter lines',
+      'lineHeightLooser': 'Looser lines',
+      'retry': 'Retry',
+      'fontSmaller': 'Smaller text',
+      'fontLarger': 'Larger text',
+      'errNotFound': 'That file is not there any more — it may have been moved or deleted.',
+      'errNotAFile': 'That path is not a file.',
+      'errTooLarge': 'This book is larger than the per-file limit.',
+      'errTooLargeWith': 'This book is larger than the {size} limit.',
+      'errOutsideRoots': 'That path is not inside a readable directory.',
+      'errNoWorkspace': 'This session has no working directory, so use an absolute path.',
+      'errNotEpub': 'That file is not a valid EPUB package.',
+    }
+
+    /* ------------------------------------------------------------ styles */
+
+    /*
+     * Only `--dsw-alias-*` tokens are read from the host, and every one of them
+     * falls back so a renamed token degrades the look rather than breaking it.
+     * The reader's own paper, sepia, and ink palettes are literal on purpose:
+     * they are the user's chosen page colour, not the application chrome.
+     */
+    const css = `
+.ebr { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative;
+  color: var(--dsw-alias-label-primary, inherit);
+  font-family: var(--dsw-font-xs-13-font-family, inherit); }
+
+/* ------------------------------------------------------------------ header */
+.ebr_head { display: flex; align-items: center; gap: 6px; flex: 0 0 auto;
+  padding: 6px 8px; border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.16)); }
+.ebr_title { flex: 1 1 auto; min-width: 0; font-size: 12px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ebr_sub { color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); font-weight: 400; }
+.ebr_tools { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+.ebr_btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border: 0; background: transparent; color: var(--dsw-alias-label-secondary, inherit);
+  border-radius: 6px; padding: 3px 6px; cursor: pointer; font: inherit; font-size: 11px;
+  line-height: 16px; min-width: 24px; }
+.ebr_btn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12)); }
+.ebr_btn[aria-pressed="true"] { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.16));
+  color: var(--dsw-alias-label-primary, inherit); }
+.ebr_btn:disabled { opacity: .45; cursor: default; }
+.ebr_btn:disabled:hover { background: transparent; }
+.ebr_btn:focus-visible { outline: 2px solid var(--dsw-alias-link, #4d6bfe); outline-offset: -2px; }
+
+/* ------------------------------------------------------------------- body */
+.ebr_main { flex: 1 1 auto; display: flex; min-height: 0; position: relative; }
+
+.ebr_toc { flex: 0 0 auto; width: 44%; min-width: 120px; max-width: 260px; overflow-y: auto;
+  border-right: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.16));
+  padding: 6px 0 12px; overscroll-behavior: contain; }
+.ebr_tocRow { display: block; width: 100%; text-align: left; border: 0; background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit); font: inherit; font-size: 12px; line-height: 18px;
+  padding: 4px 10px; cursor: pointer; border-radius: 0 6px 6px 0; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.ebr_tocRow:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.10)); }
+.ebr_tocRow:focus-visible, .ebr_libRow:focus-visible, .ebr_swatch:focus-visible,
+.ebr_seg button:focus-visible, .ebr_stepper button:focus-visible {
+  outline: 2px solid var(--dsw-alias-link, #4d6bfe); outline-offset: -2px; }
+.ebr_tocRow--active { color: var(--dsw-alias-link, #4d6bfe); font-weight: 600;
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.10)); }
+.ebr_tocRow--sub { padding-left: 22px; font-size: 11px; }
+.ebr_tocEmpty { padding: 14px 12px; color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); font-size: 12px; }
+.ebr_tocCaret { display: inline-block; width: 12px; flex: 0 0 auto; opacity: .7; }
+
+/* Reading progress: a thin rule under the header plus a text summary. */
+.ebr_progress { flex: 0 0 auto; padding: 0 10px 5px; }
+.ebr_progressTrack { height: 2px; border-radius: 2px; overflow: hidden;
+  background: var(--dsw-alias-border-l1, rgba(127,127,127,.18)); }
+.ebr_progressFill { display: block; height: 100%;
+  background: var(--dsw-alias-link, #4d6bfe); transition: width .15s ease-out; }
+.ebr_progressText { display: block; margin-top: 3px; text-align: right; font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); }
+@media (prefers-reduced-motion: reduce) {
+  .ebr_progressFill { transition: none; }
+}
+
+.ebr_page { flex: 1 1 auto; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
+  scroll-behavior: smooth; }
+.ebr_pageInner { padding: 18px 18px 64px; max-width: 100%; margin: 0 auto; }
+.ebr_pageInner--narrow { max-width: 34rem; }
+.ebr_pageInner--wide { max-width: 56rem; }
+
+/* Reading column: the prose itself. Literal colours because the reader chose them. */
+.ebr_read { font-size: var(--ebr-font-size, 16px); line-height: var(--ebr-line-height, 1.75);
+  letter-spacing: .01em; }
+.ebr_read p { margin: 0 0 .9em; text-indent: 2em; }
+.ebr_read h1, .ebr_read h2, .ebr_read h3, .ebr_read h4 {
+  line-height: 1.35; margin: 1.4em 0 .7em; font-weight: 600; text-indent: 0; }
+.ebr_read h1 { font-size: 1.5em; }
+.ebr_read h2 { font-size: 1.25em; }
+.ebr_read h3 { font-size: 1.1em; }
+.ebr_read h1:first-child, .ebr_read h2:first-child, .ebr_read h3:first-child { margin-top: 0; }
+.ebr_read img { max-width: 100%; height: auto; display: block; margin: 1em auto; }
+.ebr_read blockquote { margin: 1em 1.2em; padding-left: .9em; border-left: 3px solid currentColor;
+  opacity: .82; }
+.ebr_read ul, .ebr_read ol { margin: 0 0 1em 1.2em; padding: 0; }
+.ebr_read li { margin: .25em 0; }
+.ebr_read hr { border: 0; border-top: 1px solid currentColor; opacity: .25; margin: 1.6em 0; }
+.ebr_read table { border-collapse: collapse; margin: 1em 0; max-width: 100%; }
+.ebr_read td, .ebr_read th { border: 1px solid currentColor; padding: 3px 7px; opacity: .9; }
+.ebr_read em { font-style: italic; }
+.ebr_read strong { font-weight: 600; }
+.ebr_read sup, .ebr_read sub { font-size: .72em; }
+.ebr_read ruby rt { font-size: .55em; }
+.ebr_pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.ebr_pre p { text-indent: 0; margin: 0 0 .75em; }
+.ebr_pdf { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+
+/* Rotated pages: a sidebar is tall and narrow, so PDFs get more height. */
+.ebr_notice { display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+  padding: 18px; color: var(--dsw-alias-label-secondary, inherit); font-size: 12px; line-height: 1.6; }
+.ebr_noticeTitle { font-weight: 600; color: var(--dsw-alias-label-primary, inherit); font-size: 13px; }
+.ebr_error { color: var(--dsw-alias-state-error-primary, #e5534b); }
+
+/* --------------------------------------------------------------- settings */
+.ebr_panel { position: absolute; top: 0; right: 0; z-index: 5; width: min(268px, 92vw);
+  display: flex; flex-direction: column; gap: 12px; padding: 12px;
+  border-radius: 0 0 0 10px; border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.2));
+  border-top: 0; border-right: 0;
+  background: var(--dsw-alias-bg-layer-2, rgba(44,44,46,1));
+  box-shadow: var(--dsw-elevation-panel, 0 8px 24px rgba(0,0,0,.18));
+  max-height: 100%; overflow-y: auto; }
+.ebr_field { display: flex; flex-direction: column; gap: 5px; }
+.ebr_label { font-size: 11px; color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); }
+.ebr_row { display: flex; align-items: center; gap: 6px; }
+.ebr_stepper { display: flex; align-items: center; gap: 2px; border-radius: 7px;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.2)); overflow: hidden; }
+.ebr_stepper button { border: 0; background: transparent; color: inherit; cursor: pointer;
+  font: inherit; font-size: 14px; line-height: 1; padding: 4px 9px; }
+.ebr_stepper button:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12)); }
+.ebr_stepper button:disabled { opacity: .4; cursor: default; }
+.ebr_value { flex: 1 1 auto; text-align: center; font-size: 12px;
+  font-variant-numeric: tabular-nums; }
+.ebr_swatches { display: flex; gap: 6px; flex-wrap: wrap; }
+.ebr_swatch { width: 30px; height: 30px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.3));
+  display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600;
+  line-height: 1; }
+.ebr_swatch[aria-pressed="true"] { outline: 2px solid var(--dsw-alias-link, #4d6bfe); outline-offset: 1px; }
+.ebr_seg { display: flex; border-radius: 7px; overflow: hidden;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.2)); }
+.ebr_seg button { flex: 1 1 0; border: 0; background: transparent; color: inherit; cursor: pointer;
+  font: inherit; font-size: 11px; padding: 4px 0; }
+.ebr_seg button[aria-pressed="true"] { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.18)); font-weight: 600; }
+
+/* ------------------------------------------------------------------ library */
+.ebr_lib { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; overflow-y: auto; }
+.ebr_libRow { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
+  border: 0; background: transparent; color: var(--dsw-alias-label-secondary, inherit);
+  border-radius: 7px; padding: 6px 8px; cursor: pointer; font: inherit; font-size: 12px; }
+.ebr_libRow:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.10)); }
+.ebr_libName { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ebr_libKind { flex: 0 0 auto; font-size: 10px; color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); }
+.ebr_path { display: flex; gap: 6px; }
+.ebr_input { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; padding: 5px 8px;
+  border-radius: 7px; color: var(--dsw-alias-label-primary, inherit);
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.25)); }
+.ebr_input:focus-visible { outline: 2px solid var(--dsw-alias-link, #4d6bfe); outline-offset: -1px; }
+.ebr_spin { display: inline-block; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid currentColor; border-top-color: transparent; animation: ebr-spin .8s linear infinite; }
+@keyframes ebr-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .ebr_spin { animation-duration: 2.4s; }
+  .ebr_page { scroll-behavior: auto; }
+}
+`
+
+    /**
+     * The paper palettes.
+     *
+     * `auto` reads the host's own surface, so the reader matches the application
+     * in either theme; the other three are fixed because a reader picking sepia
+     * expects sepia at midnight.
+     */
+    const THEMES = {
+      auto: {
+        label: 'themeAuto',
+        bg: 'transparent',
+        fg: 'inherit',
+        swatch: 'linear-gradient(135deg, #ffffff 0 50%, #1e1e1e 50% 100%)',
+        swatchText: '',
+      },
+      paper: {
+        label: 'themePaper',
+        bg: '#fbfaf7',
+        fg: '#22201d',
+        swatch: '#fbfaf7',
+        swatchText: '#22201d',
+      },
+      sepia: {
+        label: 'themeSepia',
+        bg: '#f5ecd9',
+        fg: '#4a3b28',
+        swatch: '#f5ecd9',
+        swatchText: '#4a3b28',
+      },
+      night: {
+        label: 'themeNight',
+        bg: '#17181b',
+        fg: '#b9bcc2',
+        swatch: '#17181b',
+        swatchText: '#b9bcc2',
+      },
+      ink: {
+        label: 'themeInk',
+        bg: '#000000',
+        fg: '#8f9298',
+        swatch: '#000000',
+        swatchText: '#8f9298',
+      },
+    }
+
+    const FONT_SIZES = [12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32]
+    const LINE_HEIGHTS = [1.4, 1.55, 1.7, 1.85, 2.0, 2.2]
+    const WIDTHS = ['narrow', 'normal', 'wide']
+
+    /* ------------------------------------------------------- preferences */
+
+    const PREFS_KEY = 'dsh-ebook-reader.prefs.v1'
+
+    function readPrefs() {
+      // The contents start closed: at 300px wide, a 44% contents column leaves
+      // barely 120px of prose, which is not a page anyone can read.
+      const fallback = { fontSize: 16, lineHeight: 1.75, theme: 'auto', width: 'normal', toc: false }
+      try {
+        const raw = window.localStorage.getItem(PREFS_KEY)
+        if (raw === null) return fallback
+        const parsed = JSON.parse(raw)
+        return {
+          fontSize: Number.isFinite(parsed?.fontSize) ? clamp(parsed.fontSize, 12, 32) : fallback.fontSize,
+          lineHeight: Number.isFinite(parsed?.lineHeight) ? clamp(parsed.lineHeight, 1.2, 2.6) : fallback.lineHeight,
+          theme: typeof parsed?.theme === 'string' && parsed.theme in THEMES ? parsed.theme : fallback.theme,
+          width: WIDTHS.includes(parsed?.width) ? parsed.width : fallback.width,
+          toc: typeof parsed?.toc === 'boolean' ? parsed.toc : fallback.toc,
+        }
+      } catch {
+        return fallback
+      }
+    }
+
+    function writePrefs(prefs) {
+      try {
+        window.localStorage.setItem(PREFS_KEY, JSON.stringify(prefs))
+      } catch {
+        // A blocked storage write must not break reading.
+      }
+    }
+
+    /* ------------------------------------------------------------ progress */
+
+    const PROGRESS_KEY = 'dsh-ebook-reader.progress.v1'
+    /** Keep at most this many books' positions in localStorage. */
+    const PROGRESS_LIMIT = 200
+
+    /** Read the progress table, tolerating a damaged value. */
+    function readProgressTable() {
+      try {
+        const raw = window.localStorage.getItem(PROGRESS_KEY)
+        const parsed = raw === null ? null : JSON.parse(raw)
+        return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
+      } catch {
+        return {}
+      }
+    }
+
+    /**
+     * The remembered position in one book.
+     *
+     * A fraction of the scrollable height is stored rather than a pixel offset,
+     * so a position survives a font-size change or a different sidebar width.
+     * @param path - the file path, which identifies the book.
+     * @returns the remembered chapter and fraction, or `undefined`.
+     */
+    function readProgress(path) {
+      const entry = readProgressTable()[String(path)]
+      if (entry === null || typeof entry !== 'object') return undefined
+      const chapter = Number(entry.chapter)
+      const fraction = Number(entry.fraction)
+      if (!Number.isInteger(chapter) || chapter < 0) return undefined
+      return {
+        chapter,
+        fraction: Number.isFinite(fraction) ? clamp(fraction, 0, 1) : 0,
+        updatedAt: Number(entry.updatedAt) || 0,
+      }
+    }
+
+    /** Remember one position, evicting the oldest entries when the table grows. */
+    function writeProgress(path, chapter, fraction) {
+      try {
+        const table = readProgressTable()
+        table[String(path)] = { chapter, fraction: clamp(fraction, 0, 1), updatedAt: Date.now() }
+        const keys = Object.keys(table)
+        if (keys.length > PROGRESS_LIMIT) {
+          keys
+            .sort((left, right) => (table[left]?.updatedAt ?? 0) - (table[right]?.updatedAt ?? 0))
+            .slice(0, keys.length - PROGRESS_LIMIT)
+            .forEach((key) => { delete table[key] })
+        }
+        window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(table))
+      } catch {
+        // Progress is a convenience; a full or blocked store must not break reading.
+      }
+    }
+
+    function clamp(value, low, high) {
+      return Math.min(high, Math.max(low, value))
+    }
+
+    /* --------------------------------------------------------- addressing */
+
+    /**
+     * The file a `dsh-resource://file/…` address names.
+     *
+     * The Workspace Files grammar: `session/<sessionId>/<path>`, where the path
+     * is relative to that session's workspace root, keeps its leading slashes to
+     * mean "absolute", and preserves `..` segments for the host to resolve. An
+     * `absolute/<path>` address carries no session and can only be read through
+     * a route that does not need one.
+     * @param address - the tab's content address.
+     * @returns the session and path, or `undefined` when the address is not a file.
+     */
+    function parseFileAddress(address) {
+      const text = String(address ?? '')
+      const prefix = 'dsh-resource://file/'
+      if (!text.startsWith(prefix)) return undefined
+      const rest = text.slice(prefix.length)
+      if (rest.startsWith('session/')) {
+        const after = rest.slice('session/'.length)
+        const slash = after.indexOf('/')
+        if (slash <= 0) return undefined
+        return { scope: 'session', sessionId: after.slice(0, slash), path: decodePath(after.slice(slash + 1)) }
+      }
+      if (rest.startsWith('absolute/')) {
+        return { scope: 'absolute', sessionId: undefined, path: decodePath(rest.slice('absolute/'.length)) }
+      }
+      return undefined
+    }
+
+    function decodePath(raw) {
+      try {
+        // Leading slashes survive the trip: they mark an absolute path.
+        const leading = /^\/+/.exec(raw)?.[0] ?? ''
+        return leading + decodeURIComponent(raw.slice(leading.length))
+      } catch {
+        return raw
+      }
+    }
+
+    /**
+     * The address for a path in a session — what this tab opens other files with.
+     *
+     * The grammar keeps a leading slash to mean "absolute" (`session/<id>//srv/x`),
+     * and that is enough for a POSIX path. A Windows path is different: `D:\books\a.epub`
+     * has no leading slash, so encoding it verbatim would name a RELATIVE file
+     * called `D:\books\a.epub` and the host would resolve it against the workspace.
+     * `absolute/<path>` is the form that carries such a path without a session,
+     * so a drive-lettered or UNC path uses it.
+     * @param sessionId - the session the open is made from.
+     * @param path - the file to open.
+     * @returns the address.
+     */
+    function fileAddressFor(sessionId, path) {
+      const normalized = String(path).replace(/\\/g, '/')
+      const encode = (value) => value.split('/').map((segment) => encodeURIComponent(segment)).join('/')
+
+      // A drive letter (`D:/…`) or a UNC path (`//server/share/…`) is absolute
+      // but does not start with `/`, so it cannot use the leading-slash form.
+      if (/^[A-Za-z]:\//.test(normalized) || normalized.startsWith('//')) {
+        return `dsh-resource://file/absolute/${encode(normalized)}`
+      }
+      return `dsh-resource://file/session/${sessionId}/${encode(normalized)}`
+    }
+
+    function basenameOf(path) {
+      const name = String(path ?? '')
+      const slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'))
+      return slash === -1 ? name : name.slice(slash + 1)
+    }
+
+    function suffixOf(path) {
+      const base = basenameOf(path)
+      const dot = base.lastIndexOf('.')
+      return dot <= 0 ? '' : base.slice(dot).toLowerCase()
+    }
+
+    function titleOfPath(path) {
+      return basenameOf(path).replace(/\.[^.]+$/, '')
+    }
+
+    /* ------------------------------------------------- reading the bytes */
+
+    /**
+     * Fetch one book through this plugin's host route.
+     * @param sessionId - the session whose workspace resolves a relative path.
+     * @param path - the file to read.
+     * @param signal - the tab's lifetime; aborts the request.
+     * @returns the file's bytes.
+     */
+    async function fetchBook(sessionId, path, signal) {
+      const query = new URLSearchParams({ sessionId: sessionId ?? '', path })
+      const response = await fetch(`${FILE_ROUTE}?${query.toString()}`, {
+        credentials: 'same-origin',
+        signal,
+        headers: { accept: '*/*' },
+      })
+      if (!response.ok) {
+        // The host answers a failure as JSON with a code; a size refusal also
+        // carries the cap, which is what lets the message name a real number.
+        let code = `HTTP ${response.status}`
+        let limit
+        try {
+          const payload = await response.json()
+          if (typeof payload?.error === 'string') code = payload.error
+          if (Number.isFinite(payload?.limit)) limit = payload.limit
+        } catch {
+          // A non-JSON failure keeps the status line.
+        }
+        throw Object.assign(new Error(code), { limit })
+      }
+      return new Uint8Array(await response.arrayBuffer())
+    }
+
+    /** Scan the workspace for readable books. */
+    async function fetchLibrary(sessionId, signal) {
+      const query = new URLSearchParams({ sessionId: sessionId ?? '' })
+      const response = await fetch(`${LIST_ROUTE}?${query.toString()}`, {
+        credentials: 'same-origin',
+        signal,
+        headers: { accept: 'application/json' },
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const payload = await response.json()
+      if (payload?.ok !== true) throw new Error(payload?.error ?? 'scan failed')
+      return Array.isArray(payload.entries) ? payload.entries : []
+    }
+
+    /* ---------------------------------------------------- container: ZIP */
+
+    /** Read every entry in a ZIP central directory. */
+    function readZipDirectory(bytes) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      let eocd = -1
+      const floor = Math.max(0, bytes.length - 0xffff - 22)
+      for (let offset = bytes.length - 22; offset >= floor; offset -= 1) {
+        if (view.getUint32(offset, true) === 0x06054b50) {
+          eocd = offset
+          break
+        }
+      }
+      if (eocd === -1) throw new Error('not a ZIP archive')
+
+      const count = view.getUint16(eocd + 10, true)
+      let cursor = view.getUint32(eocd + 16, true)
+      const entries = new Map()
+      for (let index = 0; index < count; index += 1) {
+        if (cursor + 46 > bytes.length) break
+        if (view.getUint32(cursor, true) !== 0x02014b50) break
+        const method = view.getUint16(cursor + 10, true)
+        let compressedSize = view.getUint32(cursor + 20, true)
+        let uncompressedSize = view.getUint32(cursor + 24, true)
+        const nameLength = view.getUint16(cursor + 28, true)
+        const extraLength = view.getUint16(cursor + 30, true)
+        const commentLength = view.getUint16(cursor + 32, true)
+        let headerOffset = view.getUint32(cursor + 42, true)
+        const rawName = bytes.subarray(cursor + 46, cursor + 46 + nameLength)
+        const name = decodeName(rawName)
+
+        if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || headerOffset === 0xffffffff) {
+          const zip64 = readZip64(bytes, view, cursor + 46 + nameLength, extraLength)
+          if (zip64 !== undefined) {
+            uncompressedSize = zip64.uncompressedSize ?? uncompressedSize
+            compressedSize = zip64.compressedSize ?? compressedSize
+            headerOffset = zip64.headerOffset ?? headerOffset
+          }
+        }
+
+        entries.set(name, { name, method, compressedSize, uncompressedSize, headerOffset })
+        cursor += 46 + nameLength + extraLength + commentLength
+      }
+      return entries
+    }
+
+    function readZip64(bytes, view, offset, length) {
+      let cursor = offset
+      const end = offset + length
+      while (cursor + 4 <= end) {
+        const id = view.getUint16(cursor, true)
+        const size = view.getUint16(cursor + 2, true)
+        if (id === 0x0001) {
+          let field = cursor + 4
+          const stop = field + size
+          const out = {}
+          if (field + 8 <= stop) { out.uncompressedSize = Number(view.getBigUint64(field, true)); field += 8 }
+          if (field + 8 <= stop) { out.compressedSize = Number(view.getBigUint64(field, true)); field += 8 }
+          if (field + 8 <= stop) { out.headerOffset = Number(view.getBigUint64(field, true)) }
+          return out
+        }
+        cursor += 4 + size
+      }
+      return undefined
+    }
+
+    function decodeName(raw) {
+      try {
+        const name = new TextDecoder('utf-8', { fatal: false }).decode(raw)
+        return name.includes('\uFFFD') ? decodeWindows1252(raw) : name
+      } catch {
+        return decodeWindows1252(raw)
+      }
+    }
+
+    /** Inflate one entry. */
+    async function readZipEntry(bytes, entry) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      const header = entry.headerOffset
+      if (view.getUint32(header, true) !== 0x04034b50) throw new Error(`corrupt entry "${entry.name}"`)
+      const nameLength = view.getUint16(header + 26, true)
+      const extraLength = view.getUint16(header + 28, true)
+      const start = header + 30 + nameLength + extraLength
+      const raw = bytes.subarray(start, start + entry.compressedSize)
+      if (entry.method === 0) return raw.slice()
+      if (entry.method !== 8) throw new Error(`unsupported compression in "${entry.name}"`)
+      if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot inflate ZIP entries')
+      const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+      return new Uint8Array(await new Response(stream).arrayBuffer())
+    }
+
+    /* --------------------------------------------------- text decoding */
+
+    function decodeText(bytes) {
+      if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+        return normalizeNewlines(new TextDecoder('utf-8').decode(bytes.subarray(3)))
+      }
+      if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+        return normalizeNewlines(new TextDecoder('utf-16le').decode(bytes.subarray(2)))
+      }
+      if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+        return normalizeNewlines(new TextDecoder('utf-16be').decode(bytes.subarray(2)))
+      }
+      const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
+      const broken = (utf8.match(/\uFFFD/g) ?? []).length
+      // Chinese books written before UTF-8 are usually GB18030; decoding them as
+      // UTF-8 turns most of the text into replacement characters, so the share
+      // of those is a dependable signal rather than a guess.
+      if (broken > 0 && broken > utf8.length * 0.002) {
+        for (const encoding of ['gb18030', 'big5', 'shift_jis']) {
+          try {
+            const decoded = new TextDecoder(encoding, { fatal: false }).decode(bytes)
+            const bad = (decoded.match(/\uFFFD/g) ?? []).length
+            if (bad < broken / 4) return normalizeNewlines(decoded)
+          } catch {
+            // No decoder for that encoding in this build.
+          }
+        }
+      }
+      return normalizeNewlines(utf8)
+    }
+
+    function decodeWindows1252(bytes) {
+      try {
+        return new TextDecoder('windows-1252').decode(bytes)
+      } catch {
+        let out = ''
+        for (let index = 0; index < bytes.length; index += 1) out += String.fromCharCode(bytes[index])
+        return out
+      }
+    }
+
+    function normalizeNewlines(text) {
+      return text.replace(/\r\n?/g, '\n')
+    }
+
+    function decodeEntities(text) {
+      return String(text)
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&#x([0-9a-f]+);/gi, (_, code) => safeCodePoint(Number.parseInt(code, 16)))
+        .replace(/&#(\d+);/g, (_, code) => safeCodePoint(Number(code)))
+        .replace(/&amp;/g, '&')
+    }
+
+    function safeCodePoint(value) {
+      if (!Number.isFinite(value) || value < 0 || value > 0x10ffff) return ''
+      try {
+        return String.fromCodePoint(value)
+      } catch {
+        return ''
+      }
+    }
+
+    function stripTags(html) {
+      return decodeEntities(String(html).replace(/<[^>]*>/g, ' '))
+    }
+
+    /* -------------------------------------------------- archive paths */
+
+    function resolveArchivePath(base, href) {
+      const hash = href.indexOf('#')
+      const rawPath = hash === -1 ? href : href.slice(0, hash)
+      const fragment = hash === -1 ? '' : href.slice(hash + 1)
+      let decoded = rawPath
+      try {
+        decoded = decodeURIComponent(rawPath)
+      } catch {
+        // Use the reference as written.
+      }
+      const segments = decoded.startsWith('/')
+        ? decoded.slice(1).split('/')
+        : [...base.split('/').filter((segment) => segment !== ''), ...decoded.split('/')]
+      const out = []
+      for (const segment of segments) {
+        if (segment === '' || segment === '.') continue
+        if (segment === '..') {
+          out.pop()
+          continue
+        }
+        out.push(segment)
+      }
+      return { path: out.join('/'), fragment }
+    }
+
+    function archiveDirOf(path) {
+      const slash = path.lastIndexOf('/')
+      return slash === -1 ? '' : path.slice(0, slash + 1)
+    }
+
+    /* -------------------------------------------------------- EPUB parse */
+
+    async function parseEpub(bytes, fallbackTitle) {
+      const entries = readZipDirectory(bytes)
+      const container = entries.get('META-INF/container.xml')
+      if (container === undefined) throw new Error('no META-INF/container.xml')
+
+      const containerXml = decodeText(await readZipEntry(bytes, container))
+      const opfPath = firstMatch(containerXml, /<rootfile\b[^>]*full-path\s*=\s*["']([^"']+)["']/i)
+      if (opfPath === null) throw new Error('no package document named')
+
+      const opfEntry = entries.get(opfPath)
+      if (opfEntry === undefined) throw new Error(`package "${opfPath}" missing`)
+
+      const opfXml = decodeText(await readZipEntry(bytes, opfEntry))
+      const opfDir = archiveDirOf(opfPath)
+      const title = firstMatch(opfXml, /<dc:title\b[^>]*>([\s\S]*?)<\/dc:title>/i)
+      const author = firstMatch(opfXml, /<dc:creator\b[^>]*>([\s\S]*?)<\/dc:creator>/i)
+
+      const manifest = new Map()
+      for (const match of opfXml.matchAll(/<item\b([^>]*)\/?>/gi)) {
+        const id = attributeOf(match[1], 'id')
+        const href = attributeOf(match[1], 'href')
+        if (id === null || href === null) continue
+        manifest.set(id, { id, href, mediaType: attributeOf(match[1], 'media-type') ?? '', properties: attributeOf(match[1], 'properties') ?? '' })
+      }
+
+      const spine = []
+      for (const match of opfXml.matchAll(/<itemref\b([^>]*)\/?>/gi)) {
+        const idref = attributeOf(match[1], 'idref')
+        if (idref !== null) spine.push(idref)
+      }
+
+      const toc = await readEpubToc(bytes, entries, manifest, opfDir)
+      const assets = collectAssets(bytes, entries, manifest, opfDir)
+
+      const chapters = []
+      for (let index = 0; index < spine.length; index += 1) {
+        const item = manifest.get(spine[index])
+        if (item === undefined) continue
+        const archivePath = resolveArchivePath(opfDir, item.href).path
+        const entry = entries.get(archivePath)
+        if (entry === undefined) continue
+        const raw = decodeText(await readZipEntry(bytes, entry))
+        const body = extractBody(raw)
+        chapters.push({
+          id: item.id || `spine-${index}`,
+          title: toc.titleOf(archivePath) ?? headingOf(body) ?? undefined,
+          level: toc.levelOf(archivePath) ?? 0,
+          html: body,
+          archivePath,
+        })
+      }
+
+      if (chapters.length === 0) throw new Error('no readable chapters in the spine')
+
+      // Bind every TOC entry to the spine chapter that holds it.
+      //
+      // The parsed TOC is a separate document (nav or NCX) whose links point at
+      // archive paths plus a fragment. The reader only ever renders spine
+      // chapters, so an entry is useful only once we know which chapter to open
+      // and, optionally, where inside that chapter to land. Keeping this
+      // mapping HERE — where both lists exist — means the UI never has to guess
+      // from a path again.
+      const tocEntries = toc.entries.map((entry, order) => {
+        const chapterIndex = chapters.findIndex((chapter) => chapter.archivePath === entry.id)
+        return {
+          id: `${entry.id}#${entry.fragment}`,
+          order,
+          title: entry.title,
+          level: entry.level,
+          chapterIndex,
+          fragment: entry.fragment,
+        }
+      })
+
+      return {
+        format: 'epub',
+        title: title !== null ? decodeEntities(stripTags(title)).trim() : fallbackTitle,
+        author: author !== null ? decodeEntities(stripTags(author)).trim() : undefined,
+        chapters,
+        assets,
+        toc: tocEntries,
+      }
+    }
+
+    /**
+     * Every image a chapter might reference, keyed by its archive path.
+     *
+     * The bytes are not inflated here: a book with two hundred illustrations
+     * would otherwise decompress all of them before the first page appeared.
+     * Each entry carries a `loadBytes()` that inflates once and memoises the
+     * bytes; the chapter makes a fresh Blob URL for each mount.
+     */
+    function collectAssets(bytes, entries, manifest, opfDir) {
+      const assets = new Map()
+      for (const item of manifest.values()) {
+        const type = item.mediaType.toLowerCase()
+        if (!type.startsWith('image/')) continue
+        const path = resolveArchivePath(opfDir, item.href).path
+        const entry = entries.get(path)
+        if (entry === undefined) continue
+        // Cache the INFLATED BYTES, not a Blob URL. A URL belongs to one mount
+        // of a chapter: ChapterBody revokes it on unmount, so a cached URL would
+        // be dead the second time the same chapter is opened. Bytes are stable
+        // for the life of the book and can produce a fresh URL on every mount.
+        let cached
+        assets.set(path, {
+          path,
+          type,
+          loadBytes: () => {
+            if (cached !== undefined) return cached
+            cached = readZipEntry(bytes, entry).then((data) =>
+              isSafeImageType(type) ? data : undefined).catch(() => undefined)
+            return cached
+          },
+        })
+      }
+      return assets
+    }
+
+    /**
+     * Types the browser will decode harmlessly.
+     *
+     * SVG is excluded: an SVG can carry script and external references, and it
+     * would run in this page's origin rather than an isolated frame. A book that
+     * uses SVG art simply shows no image there.
+     */
+    function isSafeImageType(type) {
+      return type === 'image/png' || type === 'image/jpeg' || type === 'image/jpg'
+        || type === 'image/gif' || type === 'image/webp' || type === 'image/bmp'
+    }
+
+    async function readEpubToc(bytes, entries, manifest, opfDir) {
+      const titleByPath = new Map()
+      const levelByPath = new Map()
+      const list = []
+
+      const collect = (href, label, level) => {
+        if (href === null || label === null) return
+        const resolved = resolveArchivePath(opfDir, href)
+        const clean = decodeEntities(stripTags(label)).replace(/\s+/g, ' ').trim()
+        if (clean === '') return
+        if (!titleByPath.has(resolved.path)) {
+          titleByPath.set(resolved.path, clean)
+          levelByPath.set(resolved.path, level)
+        }
+        list.push({ id: resolved.path, title: clean, level, fragment: resolved.fragment })
+      }
+
+      const navItem = [...manifest.values()].find((item) => item.properties.split(/\s+/).includes('nav'))
+      if (navItem !== undefined) {
+        const navEntry = entries.get(resolveArchivePath(opfDir, navItem.href).path)
+        if (navEntry !== undefined) {
+          const navHtml = decodeText(await readZipEntry(bytes, navEntry))
+          const navBlock = firstMatch(navHtml, /<nav\b[^>]*epub:type\s*=\s*["']toc["'][^>]*>([\s\S]*?)<\/nav>/i)
+          const scope = navBlock ?? navHtml
+          let depth = 0
+          let found = 0
+          // Nesting is carried by `<ol>` around `<li>`: each `<ol>` is one level,
+          // which is how a TOC's shape is recoverable without a document parse.
+          const tokenPattern = /<\/?ol\b|<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi
+          let token
+          while ((token = tokenPattern.exec(scope)) !== null) {
+            const text = token[0]
+            if (text.startsWith('</ol')) {
+              depth = Math.max(0, depth - 1)
+              continue
+            }
+            if (/^<ol\b/i.test(text)) {
+              depth += 1
+              continue
+            }
+            collect(token[1], token[2], Math.max(0, depth - 1))
+            found += 1
+          }
+          if (found > 0) {
+            return { entries: list, titleOf: (path) => titleByPath.get(path), levelOf: (path) => levelByPath.get(path) }
+          }
+        }
+      }
+
+      const ncxItem = [...manifest.values()].find((item) => item.mediaType === 'application/x-dtbncx+xml')
+        ?? [...manifest.values()].find((item) => item.href.toLowerCase().endsWith('.ncx'))
+      if (ncxItem !== undefined) {
+        const ncxEntry = entries.get(resolveArchivePath(opfDir, ncxItem.href).path)
+        if (ncxEntry !== undefined) {
+          const ncxXml = decodeText(await readZipEntry(bytes, ncxEntry))
+          const pointPattern = /<navPoint\b[^>]*>([\s\S]*?)(?=<navPoint\b|<\/navMap>)/gi
+          let point
+          while ((point = pointPattern.exec(ncxXml)) !== null) {
+            const inner = point[1]
+            const src = firstMatch(inner, /<content\b[^>]*src\s*=\s*["']([^"']+)["']/i)
+            const label = firstMatch(inner, /<text\b[^>]*>([\s\S]*?)<\/text>/i)
+            collect(src, label, 0)
+          }
+        }
+      }
+
+      return { entries: list, titleOf: (path) => titleByPath.get(path), levelOf: (path) => levelByPath.get(path) }
+    }
+
+    function extractBody(xhtml) {
+      const body = firstMatch(xhtml, /<body\b[^>]*>([\s\S]*?)<\/body>/i)
+      return body ?? xhtml
+    }
+
+    function headingOf(html) {
+      const heading = firstMatch(html, /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i)
+      if (heading === null) return null
+      const text = stripTags(heading).replace(/\s+/g, ' ').trim()
+      return text === '' ? null : text
+    }
+
+    function attributeOf(attributes, name) {
+      return firstMatch(attributes, new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i'))
+    }
+
+    function firstMatch(source, pattern) {
+      const match = pattern.exec(source)
+      return match === null ? null : match[1]
+    }
+
+    /* -------------------------------------------------------- MOBI parse */
+
+    function isMobi(bytes) {
+      if (bytes.length < 78) return false
+      const type = String.fromCharCode(bytes[60], bytes[61], bytes[62], bytes[63])
+      const creator = String.fromCharCode(bytes[64], bytes[65], bytes[66], bytes[67])
+      return type === 'BOOK' && creator === 'MOBI'
+    }
+
+    function parseMobi(bytes, fallbackTitle) {
+      const records = readRecordOffsets(bytes)
+      if (records.length < 3) throw new Error('too few PalmDB records')
+
+      const record0 = sliceRecord(bytes, records, 0)
+      if (record0.length < 16) throw new Error('no PalmDOC header')
+      const view = new DataView(record0.buffer, record0.byteOffset, record0.byteLength)
+      const compression = view.getUint16(0, false)
+      const textLength = view.getUint32(4, false)
+      const textRecordCount = view.getUint16(8, false)
+      const encryption = view.getUint16(12, false)
+
+      if (encryption !== 0) return { drm: true, title: fallbackTitle, chapters: [], format: 'mobi' }
+
+      const header = readMobiHeader(bytes, records)
+      const title = header?.fullName ?? fallbackTitle
+
+      if (compression === 17480) {
+        return {
+          format: 'mobi',
+          title,
+          author: header?.author,
+          chapters: [{
+            id: 'huff',
+            title,
+            level: 0,
+            empty: 'This AZW uses HUFF/CDIC compression, which this reader does not decode. Convert the book to EPUB to read it here.',
+          }],
+        }
+      }
+      if (compression !== 1 && compression !== 2) throw new Error(`unknown PalmDOC compression ${compression}`)
+
+      const chunks = []
+      const first = header?.textRecordStart ?? 2
+      for (let index = 0; index < textRecordCount; index += 1) {
+        const recordIndex = first + index
+        if (recordIndex >= records.length) break
+        const raw = sliceRecord(bytes, records, recordIndex)
+        if (raw.length === 0) continue
+        chunks.push(compression === 2 ? decompressPalmDoc(raw, textLength) : raw)
+      }
+
+      let text = decodeText(concat(chunks))
+      if (textLength > 0 && textLength < text.length) text = text.slice(0, textLength)
+
+      const chapters = splitMobiText(text)
+      if (chapters.length === 0) throw new Error('no readable text')
+      return { format: 'mobi', title, author: header?.author, chapters }
+    }
+
+    function readRecordOffsets(bytes) {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+      const count = view.getUint16(76, false)
+      const offsets = []
+      for (let index = 0; index < count; index += 1) {
+        const at = 78 + index * 8
+        if (at + 4 > bytes.length) break
+        offsets.push(view.getUint32(at, false))
+      }
+      return offsets
+    }
+
+    function sliceRecord(bytes, records, index) {
+      const start = records[index]
+      if (start === undefined || start >= bytes.length) return new Uint8Array(0)
+      const end = index + 1 < records.length ? records[index + 1] : bytes.length
+      return bytes.subarray(start, Math.min(end, bytes.length))
+    }
+
+    function readMobiHeader(bytes, records) {
+      const record1 = sliceRecord(bytes, records, 1)
+      if (record1.length < 24) return undefined
+      const view = new DataView(record1.buffer, record1.byteOffset, record1.byteLength)
+      const magic = String.fromCharCode(record1[16], record1[17], record1[18], record1[19])
+      if (magic !== 'MOBI') return { textRecordStart: 2 }
+
+      // The MOBI header starts at 16 (after the repeated PalmDOC header), and
+      // every field below is addressed from THERE, not from record 1's start.
+      // Reading them from the record instead silently yields zeros, which is
+      // how a book loses its title and author without any error at all.
+      const mobi = 16
+      const headerLength = view.getUint32(mobi + 4, true)
+      const encoding = headerLength >= 12 ? view.getUint32(mobi + 12, true) : 1252
+      const fullNameOffset = headerLength >= 0x58 ? view.getUint32(mobi + 0x54, true) : undefined
+      const fullNameLength = headerLength >= 0x58 ? view.getUint32(mobi + 0x58, true) : undefined
+
+      let fullName
+      if (fullNameOffset !== undefined && fullNameLength !== undefined && fullNameLength > 0) {
+        // The offset is already absolute within record 1.
+        const absolute = records[1] + fullNameOffset
+        if (absolute + fullNameLength <= bytes.length) {
+          const raw = bytes.subarray(absolute, absolute + fullNameLength)
+          fullName = encoding === 65001 ? new TextDecoder('utf-8').decode(raw) : decodeWindows1252(raw)
+        }
+      }
+
+      const exth = readExth(record1, view, headerLength, encoding)
+      return {
+        textRecordStart: 2,
+        fullName: fullName?.replace(/\0+$/g, '').trim() || undefined,
+        author: exth.author,
+      }
+    }
+
+    /**
+     * Read the EXTH block, which is where a MOBI keeps its author.
+     *
+     * The MOBI header around it is little-endian, and the PalmDOC header before
+     * it is big-endian; the EXTH block is big-endian too. Reading its counts as
+     * little-endian yields a plausible-looking but enormous record count, which
+     * silently produces no author rather than an error.
+     */
+    function readExth(record1, view, headerLength, encoding) {
+      let cursor = 16 + headerLength
+      const isExth = (at) => at + 4 <= record1.length
+        && String.fromCharCode(record1[at], record1[at + 1], record1[at + 2], record1[at + 3]) === 'EXTH'
+      if (!isExth(cursor)) {
+        cursor += 2
+        if (!isExth(cursor)) return {}
+      }
+      if (cursor + 12 > record1.length) return {}
+      const count = view.getUint32(cursor + 8, false)
+      // A corrupt count must not walk the record: the block length is the bound.
+      const blockEnd = Math.min(record1.length, cursor + view.getUint32(cursor + 4, false))
+      let at = cursor + 12
+      const out = {}
+      for (let index = 0; index < count; index += 1) {
+        if (at + 8 > blockEnd) break
+        const type = view.getUint32(at, false)
+        const size = view.getUint32(at + 4, false)
+        if (size < 8 || at + size > blockEnd) break
+        const value = record1.subarray(at + 8, at + size)
+        if (type === 100) out.author = cleanExth(encoding, value)
+        if (type === 503) out.subtitle = cleanExth(encoding, value)
+        at += size
+      }
+      return out
+    }
+
+    function cleanExth(encoding, raw) {
+      const text = String(encoding === 65001 ? new TextDecoder('utf-8').decode(raw) : decodeWindows1252(raw))
+      return text.replace(/\0+$/g, '').trim() || undefined
+    }
+
+    function concat(chunks) {
+      const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
+      const out = new Uint8Array(total)
+      let offset = 0
+      for (const chunk of chunks) {
+        out.set(chunk, offset)
+        offset += chunk.length
+      }
+      return out
+    }
+
+    /**
+     * PalmDOC LZ77.
+     *
+     * 0x01–0x08 introduces that many literals; 0x09–0x7f and 0xc0–0xff are
+     * themselves (the latter as a space-plus-character pair); 0x80–0xbf carries
+     * an 11-bit distance and a 3-bit length.
+     */
+    function decompressPalmDoc(input, expectedLength) {
+      const capacity = expectedLength > 0 ? expectedLength + 32 : input.length * 10
+      const out = new Uint8Array(capacity)
+      let written = 0
+      let cursor = 0
+      const push = (byte) => {
+        if (written < out.length) {
+          out[written] = byte
+          written += 1
+        }
+      }
+
+      while (cursor < input.length) {
+        const byte = input[cursor]
+        cursor += 1
+        if (byte === 0) {
+          push(0)
+        } else if (byte <= 0x08) {
+          for (let index = 0; index < byte && cursor < input.length; index += 1) {
+            push(input[cursor])
+            cursor += 1
+          }
+        } else if (byte <= 0x7f) {
+          push(byte)
+        } else if (byte <= 0xbf) {
+          if (cursor >= input.length) break
+          const next = input[cursor]
+          cursor += 1
+          const pair = (byte << 8) | next
+          const distance = (pair >> 3) & 0x07ff
+          const length = (pair & 0x07) + 3
+          const from = written - distance
+          for (let index = 0; index < length; index += 1) {
+            push(from + index >= 0 && from + index < written ? out[from + index] : 0)
+          }
+        } else {
+          push(0x20)
+          push(byte ^ 0x80)
+        }
+      }
+      return out.subarray(0, written)
+    }
+
+    function splitMobiText(text) {
+      const parts = text.split(/<mbp:pagebreak\s*\/?>/i)
+      if (parts.length > 1) {
+        const chapters = []
+        for (let index = 0; index < parts.length; index += 1) {
+          const chunk = parts[index].trim()
+          if (chunk === '') continue
+          chapters.push({ id: `mobi-${index}`, title: firstHeading(chunk) ?? undefined, level: 0, html: chunk })
+        }
+        if (chapters.length > 0) return chapters
+      }
+
+      const headings = [...text.matchAll(/<h[12]\b[^>]*>/gi)]
+      if (headings.length > 1) {
+        const chapters = []
+        for (let index = 0; index < headings.length; index += 1) {
+          const start = headings[index].index ?? 0
+          const end = index + 1 < headings.length ? (headings[index + 1].index ?? text.length) : text.length
+          const chunk = text.slice(start, end).trim()
+          if (chunk === '') continue
+          chapters.push({ id: `mobi-h${index}`, title: firstHeading(chunk) ?? undefined, level: 0, html: chunk })
+        }
+        return chapters
+      }
+
+      const clean = text.trim()
+      return clean === '' ? [] : [{ id: 'mobi-0', title: firstHeading(clean) ?? undefined, level: 0, html: clean }]
+    }
+
+    function firstHeading(html) {
+      const match = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/i.exec(html)
+      if (match === null) return null
+      const text = stripTags(match[1]).replace(/\s+/g, ' ').trim()
+      return text === '' ? null : text
+    }
+
+    /* --------------------------------------------------------- text parse */
+
+    const HEADING_PATTERNS = [
+      /^\s{0,3}#{1,4}\s+\S/,
+      /^\s*第\s*[0-9零一二三四五六七八九十百千万]+\s*[章节回卷部篇集]/,
+      /^\s*[（(【\[]?\s*[0-9零一二三四五六七八九十百]+[、.．)）】\]]\s*\S/,
+      /^\s*(?:chapter|part|book|volume|section)\s+[0-9ivxlcdm]+/i,
+      /^\s*(?:序章|序言|楔子|前言|引言|后记|尾声|番外|终章)\s*$/,
+    ]
+
+    const MAX_CHAPTER_CHARS = 60000
+
+    function parseText(bytes, fallbackTitle, suffix) {
+      const text = decodeText(bytes)
+      if (text.trim() === '') throw new Error('this file is empty')
+      const isMarkdown = suffix === '.md' || suffix === '.markdown'
+      const chapters = splitText(text, isMarkdown)
+      return { format: 'text', title: fallbackTitle, chapters }
+    }
+
+    function splitText(text, isMarkdown) {
+      const lines = text.split('\n')
+      const chapters = []
+      let buffer = []
+      let title = null
+      let index = 0
+
+      const flush = () => {
+        const body = buffer.join('\n').trim()
+        buffer = []
+        if (body === '' && title === null) return
+        const pieces = cutLongBody(body)
+        for (let piece = 0; piece < pieces.length; piece += 1) {
+          chapters.push({
+            id: `text-${index}`,
+            title: piece === 0 ? (title ?? undefined) : undefined,
+            level: 0,
+            text: pieces[piece],
+          })
+          index += 1
+        }
+        title = null
+      }
+
+      for (const line of lines) {
+        if (isHeadingLine(line, isMarkdown)) {
+          flush()
+          title = line.replace(/^\s*#+\s*/, '').trim()
+          continue
+        }
+        buffer.push(line)
+      }
+      flush()
+
+      if (chapters.length === 0) return [{ id: 'text-0', level: 0, text }]
+      return chapters
+    }
+
+    function isHeadingLine(line, isMarkdown) {
+      const trimmed = line.trim()
+      if (trimmed === '' || trimmed.length > 60) return false
+      if (isMarkdown && /^#{1,4}\s+\S/.test(trimmed)) return true
+      // The bare `#` pattern belongs to Markdown only: in a plain text file it
+      // would turn every commented-out line into a chapter.
+      return HEADING_PATTERNS.slice(1).some((pattern) => pattern.test(trimmed))
+    }
+
+    function cutLongBody(body) {
+      if (body.length <= MAX_CHAPTER_CHARS) return [body]
+      const pieces = []
+      let rest = body
+      while (rest.length > MAX_CHAPTER_CHARS) {
+        const window = rest.slice(0, MAX_CHAPTER_CHARS)
+        const cut = Math.max(window.lastIndexOf('\n\n'), window.lastIndexOf('\n'))
+        const at = cut > MAX_CHAPTER_CHARS * 0.5 ? cut : MAX_CHAPTER_CHARS
+        pieces.push(rest.slice(0, at).trim())
+        rest = rest.slice(at).trim()
+      }
+      if (rest !== '') pieces.push(rest)
+      return pieces
+    }
+
+    /* ---------------------------------------------------------- FB2 parse */
+
+    function parseFb2(bytes, fallbackTitle) {
+      const xml = decodeText(bytes)
+      if (xml.indexOf('<body') === -1) throw new Error('no <body> element')
+      const title = firstText(xml, /<book-title\b[^>]*>([\s\S]*?)<\/book-title>/i)
+      const first = firstText(xml, /<first-name\b[^>]*>([\s\S]*?)<\/first-name>/i)
+      const last = firstText(xml, /<last-name\b[^>]*>([\s\S]*?)<\/last-name>/i)
+      const author = [first, last].filter(Boolean).join(' ') || undefined
+
+      const chapters = []
+      const sections = [...xml.matchAll(/<section\b[^>]*>([\s\S]*?)<\/section>/gi)]
+      for (let index = 0; index < sections.length; index += 1) {
+        const inner = sections[index][1]
+        const heading = firstText(inner, /<title\b[^>]*>([\s\S]*?)<\/title>/i)
+        chapters.push({
+          id: `fb2-${index}`,
+          title: heading?.replace(/\s+/g, ' ').trim() || undefined,
+          level: 0,
+          html: fb2BodyHtml(inner),
+        })
+      }
+      if (chapters.length === 0) {
+        const heading = firstText(xml, /<title\b[^>]*>([\s\S]*?)<\/title>/i)
+        chapters.push({ id: 'fb2-0', title: heading?.trim() || undefined, level: 0, html: fb2BodyHtml(xml) })
+      }
+      return { format: 'fb2', title: title?.trim() || fallbackTitle, author, chapters }
+    }
+
+    function fb2BodyHtml(inner) {
+      return inner
+        .replace(/<title\b[^>]*>([\s\S]*?)<\/title>/gi, (_, text) => `<h2>${stripTags(text).trim()}</h2>`)
+        .replace(/<subtitle\b[^>]*>([\s\S]*?)<\/subtitle>/gi, (_, text) => `<h3>${stripTags(text).trim()}</h3>`)
+        .replace(/<empty-line\s*\/?>/gi, '<br />')
+        .replace(/<(epigraph|poem|stanza|cite|annotation)\b[^>]*>/gi, '<blockquote>')
+        .replace(/<\/(epigraph|poem|stanza|cite|annotation)>/gi, '</blockquote>')
+        .replace(/<strong\b[^>]*>([\s\S]*?)<\/strong>/gi, '<strong>$1</strong>')
+        .replace(/<(emphasis|style)\b[^>]*>([\s\S]*?)<\/\1>/gi, '<em>$2</em>')
+        .replace(/<a\b[^>]*>([\s\S]*?)<\/a>/gi, '$1')
+        .replace(/<image\b[^>]*\/?>/gi, '')
+    }
+
+    function firstText(source, pattern) {
+      const match = pattern.exec(source)
+      if (match === null) return null
+      return decodeEntities(stripTags(match[1]))
+    }
+
+    /* -------------------------------------------------------- detection */
+
+    function startsWith(bytes, signature) {
+      if (bytes.length < signature.length) return false
+      return signature.every((byte, index) => bytes[index] === byte)
+    }
+
+    function isZip(bytes) {
+      if (bytes.length < 4) return false
+      if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) return false
+      return (bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06)
+    }
+
+    /**
+     * Parse a book's bytes into chapters.
+     *
+     * The bytes decide, and the suffix breaks ties: a renamed EPUB still opens,
+     * and a text file whose first bytes happen to look like something else stays
+     * text.
+     */
+    async function parseBook(bytes, path) {
+      const suffix = suffixOf(path)
+      const fallbackTitle = titleOfPath(path)
+      if (bytes.length === 0) throw new Error('this file is empty')
+
+      if (suffix === '.pdf' || startsWith(bytes, [0x25, 0x50, 0x44, 0x46])) {
+        return {
+          format: 'pdf',
+          title: fallbackTitle,
+          chapters: [{ id: 'pdf', title: fallbackTitle, level: 0, text: '' }],
+          pdfBytes: bytes,
+        }
+      }
+
+      if (isZip(bytes)) return await parseEpub(bytes, fallbackTitle)
+      if (isMobi(bytes)) return parseMobi(bytes, fallbackTitle)
+      if (suffix === '.fb2') return parseFb2(bytes, fallbackTitle)
+
+      return parseText(bytes, fallbackTitle, suffix)
+    }
+
+    /* -------------------------------------------------------------- html */
+
+    /**
+     * Turn a chapter's markup into a safe DOM tree.
+     *
+     * `innerHTML` on a body that came out of a book is exactly the injection
+     * vector this avoids: the string is parsed in an inert document, every
+     * element is checked against an allow-list, and only then is it imported.
+     * That covers EPUB XHTML, MOBI's HTML-with-`filepos`, and FB2 mapped to HTML
+     * with one rule set.
+     */
+    const ALLOWED_TAGS = new Set([
+      'a', 'abbr', 'b', 'big', 'blockquote', 'br', 'caption', 'center', 'cite', 'code', 'dd',
+      'del', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+      'hr', 'i', 'img', 'ins', 'li', 'mark', 'ol', 'p', 'pre', 'q', 'rp', 'rt', 'ruby', 's',
+      'samp', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'tfoot',
+      'th', 'thead', 'tr', 'u', 'ul', 'var',
+    ])
+
+    const ALLOWED_ATTRIBUTES = new Set([
+      'alt', 'class', 'colspan', 'dir', 'height', 'id', 'lang', 'rowspan', 'span', 'src', 'title', 'width', 'align',
+    ])
+
+    /**
+     * Elements that are removed with their contents.
+     *
+     * Everything not in `ALLOWED_TAGS` is unwrapped — its children are hoisted
+     * and the element itself dropped, which is what preserves the text inside an
+     * unknown styling tag. But unwrapping a `<script>` would hoist its SOURCE
+     * TEXT into the page as visible text, and unwrapping a `<style>` would do
+     * the same with its rules. These are deleted outright instead.
+     */
+    const DROPPED_TAGS = new Set([
+      'script', 'style', 'noscript', 'template', 'iframe', 'object', 'embed',
+      'applet', 'svg', 'math', 'canvas', 'audio', 'video', 'form', 'input',
+      'button', 'select', 'option', 'textarea', 'link', 'meta', 'base', 'head',
+      'title', 'frame', 'frameset', 'source', 'track', 'map', 'area',
+    ])
+
+    /**
+     * Sanitise a chapter body into a DOM fragment.
+     *
+     * An `<img>` never keeps its `src`: the archive path it names is stashed on
+     * `data-ebr-asset` and the caller loads those images afterwards, because
+     * extraction is asynchronous and sanitising is not. An image whose reference
+     * cannot be resolved — a remote URL, a data URL, an archive path the package
+     * does not carry — is removed entirely rather than left as a broken box.
+     * @param html - the chapter markup.
+     * @param assetPathOf - maps a relative `src` to an archive path, or `undefined` to refuse it.
+     * @returns a fragment safe to insert.
+     */
+    function sanitizeHtml(html, assetPathOf) {
+      const template = document.createElement('template')
+      // A `<template>`'s content is inert: nothing in it runs, fetches, or applies.
+      template.innerHTML = String(html ?? '')
+
+      const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_ELEMENT, null)
+      const doomed = []
+      const dropped = []
+      while (walker.nextNode() !== null) {
+        const element = walker.currentNode
+        const name = element.tagName.toLowerCase()
+
+        if (DROPPED_TAGS.has(name)) {
+          dropped.push(element)
+          continue
+        }
+        if (!ALLOWED_TAGS.has(name)) {
+          doomed.push(element)
+          continue
+        }
+        for (const attribute of [...element.attributes]) {
+          const key = attribute.name.toLowerCase()
+          if (!ALLOWED_ATTRIBUTES.has(key)) {
+            element.removeAttribute(attribute.name)
+            continue
+          }
+          if (key === 'src') {
+            element.removeAttribute('src')
+            const archivePath = assetPathOf ? assetPathOf(attribute.value) : undefined
+            if (archivePath !== undefined) element.setAttribute('data-ebr-asset', archivePath)
+            else dropped.push(element)
+          }
+        }
+        // A live link would let a book navigate the whole application.
+        if (name === 'a') element.removeAttribute('href')
+      }
+
+      // Dropped elements go with their contents; anything inside one that was
+      // separately marked is already covered by removing the ancestor.
+      for (const element of dropped) {
+        if (element.parentNode !== null) element.parentNode.removeChild(element)
+      }
+
+      // Unwrapping is preferable to deleting: a disallowed `<font>` still carries
+      // text the reader wants, so its children are hoisted and the element goes.
+      for (const element of doomed) {
+        const parent = element.parentNode
+        if (parent === null) continue
+        while (element.firstChild !== null) parent.insertBefore(element.firstChild, element)
+        parent.removeChild(element)
+      }
+
+      return template.content
+    }
+
+    /**
+     * Turn a host failure into something a reader can act on.
+     *
+     * The route answers with a machine code (`not-found`, `too-large`) and a few
+     * numbers. Showing those verbatim tells the user nothing about what to do,
+     * so each known code maps to a sentence and the numbers become a size.
+     * @param t - translator.
+     * @param error - the message the fetch threw, or the parsed payload's `error`.
+     * @param limit - the byte cap, when the host reported one.
+     * @returns the text to show.
+     */
+    function explainFailure(t, error, limit) {
+      const code = String(error ?? '')
+      if (code === 'not-found') return t('errNotFound')
+      if (code === 'not-a-file') return t('errNotAFile')
+      if (code === 'too-large') {
+        return limit > 0
+          ? t('errTooLargeWith').replace('{size}', formatBytes(limit))
+          : t('errTooLarge')
+      }
+      if (code.includes('outside every allowed root')) return t('errOutsideRoots')
+      if (code.includes('no workspace')) return t('errNoWorkspace')
+      if (code.includes('not a ZIP') || code.includes('no META-INF')) return t('errNotEpub')
+      if (code.includes('DRM')) return t('drm')
+      return code
+    }
+
+    /** A byte count a person can read: `1.2 MB`. */
+    function formatBytes(value) {
+      const bytes = Number(value)
+      if (!Number.isFinite(bytes) || bytes <= 0) return ''
+      if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB`
+      if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+      return `${Math.round(bytes)} B`
+    }
+
+    /* -------------------------------------------------------- components */
+
+    function BookIcon(props) {
+      const size = props?.size ?? 16
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true, focusable: false },
+        h('path', {
+          d: 'M2.5 2.6h4.2a1.8 1.8 0 0 1 1.3.5v10.3a1.5 1.5 0 0 0-1.1-.5H2.5z',
+          stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round',
+        }),
+        h('path', {
+          d: 'M13.5 2.6H9.3a1.8 1.8 0 0 0-1.3.5v10.3a1.5 1.5 0 0 1 1.1-.5h4.4z',
+          stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round',
+        }),
+      )
+    }
+
+    function TocIcon() {
+      return h('svg', { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', { d: 'M2.5 4h11M2.5 8h11M2.5 12h7', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' }))
+    }
+
+    function GearIcon() {
+      return h('svg', { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('circle', { cx: 8, cy: 8, r: 2.3, stroke: 'currentColor', strokeWidth: 1.3 }),
+        h('path', {
+          d: 'M8 1.6v1.6M8 12.8v1.6M1.6 8h1.6M12.8 8h1.6M3.5 3.5l1.1 1.1M11.4 11.4l1.1 1.1M12.5 3.5l-1.1 1.1M4.6 11.4l-1.1 1.1',
+          stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round',
+        }))
+    }
+
+    function RefreshIcon() {
+      return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', {
+          d: 'M13.2 7.2A5.3 5.3 0 1 0 13 10.6',
+          stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round',
+        }),
+        h('path', { d: 'M13.4 3v4.2H9.2', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    function ChevronIcon(props) {
+      const dir = props?.dir === 'left' ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5'
+      return h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('path', { d: dir, stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round', strokeLinejoin: 'round' }))
+    }
+
+    function LibraryIcon() {
+      return h('svg', { width: 15, height: 15, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': true },
+        h('rect', { x: 2.2, y: 2.8, width: 3.1, height: 10.4, rx: 0.7, stroke: 'currentColor', strokeWidth: 1.2 }),
+        h('rect', { x: 6.6, y: 2.8, width: 3.1, height: 10.4, rx: 0.7, stroke: 'currentColor', strokeWidth: 1.2 }),
+        h('path', { d: 'M11.3 3.6l2 .5-1.6 9.1-2-.5z', stroke: 'currentColor', strokeWidth: 1.2, strokeLinejoin: 'round' }))
+    }
+
+    /** One settings group with a label. */
+    function Field(props) {
+      return h('div', { className: 'ebr_field' },
+        h('span', { className: 'ebr_label' }, props.label),
+        props.children)
+    }
+
+    /** A −/value/+ stepper. */
+    function Stepper(props) {
+      return h('div', { className: 'ebr_stepper' },
+        h('button', {
+          type: 'button',
+          onClick: props.onDecrement,
+          disabled: props.decrementDisabled,
+          'aria-label': props.decrementLabel,
+        }, '−'),
+        h('span', { className: 'ebr_value' }, props.value),
+        h('button', {
+          type: 'button',
+          onClick: props.onIncrement,
+          disabled: props.incrementDisabled,
+          'aria-label': props.incrementLabel,
+        }, '+'))
+    }
+
+    /**
+     * The reading settings sheet.
+     *
+     * These are the four things every reader adjusts — type size, leading, page
+     * colour, and measure — and nothing else, because a narrow sidebar punishes
+     * an elaborate settings panel more than a page does.
+     */
+    function Settings(props) {
+      const { prefs, onChange, t } = props
+      const sizeAt = FONT_SIZES.indexOf(nearest(FONT_SIZES, prefs.fontSize))
+      const heightAt = LINE_HEIGHTS.indexOf(nearest(LINE_HEIGHTS, prefs.lineHeight))
+
+      return h('div', {
+        className: 'ebr_panel',
+        role: 'group',
+        'aria-label': t('settings'),
+        // Escape is the expected way out of a panel for a keyboard user; without
+        // it the only exit was clicking the gear again.
+        onKeyDown: (event) => {
+          if (event?.key === 'Escape') {
+            event.stopPropagation?.()
+            props.onClose?.()
+          }
+        },
+      },
+        h('div', { className: 'ebr_row', style: { justifyContent: 'space-between' } },
+          h('span', { className: 'ebr_label' }, t('settings')),
+          h('button', {
+            type: 'button', className: 'ebr_btn', 'aria-label': t('closeSettings'),
+            title: t('closeSettings'), onClick: () => props.onClose?.(),
+          }, '×')),
+        h(Field, { label: t('fontSize') },
+          h(Stepper, {
+            value: `${Math.round(prefs.fontSize)} px`,
+            onDecrement: () => onChange({ fontSize: FONT_SIZES[Math.max(0, sizeAt - 1)] }),
+            onIncrement: () => onChange({ fontSize: FONT_SIZES[Math.min(FONT_SIZES.length - 1, sizeAt + 1)] }),
+            decrementDisabled: sizeAt <= 0,
+            incrementDisabled: sizeAt >= FONT_SIZES.length - 1,
+            decrementLabel: t('fontSmaller'),
+            incrementLabel: t('fontLarger'),
+          })),
+        h(Field, { label: t('lineHeight') },
+          h(Stepper, {
+            value: prefs.lineHeight.toFixed(2),
+            onDecrement: () => onChange({ lineHeight: LINE_HEIGHTS[Math.max(0, heightAt - 1)] }),
+            onIncrement: () => onChange({ lineHeight: LINE_HEIGHTS[Math.min(LINE_HEIGHTS.length - 1, heightAt + 1)] }),
+            decrementDisabled: heightAt <= 0,
+            incrementDisabled: heightAt >= LINE_HEIGHTS.length - 1,
+            decrementLabel: t('lineHeightTighter'),
+            incrementLabel: t('lineHeightLooser'),
+          })),
+        h(Field, { label: t('theme') },
+          h('div', { className: 'ebr_swatches' },
+            Object.entries(THEMES).map(([key, theme]) =>
+              h('button', {
+                key,
+                type: 'button',
+                className: 'ebr_swatch',
+                style: { background: theme.swatch, color: theme.swatchText || 'inherit' },
+                'aria-pressed': prefs.theme === key,
+                title: t(theme.label),
+                'aria-label': t(theme.label),
+                onClick: () => onChange({ theme: key }),
+              }, prefs.theme === key ? '✓' : '')))),
+        h(Field, { label: t('width') },
+          h('div', { className: 'ebr_seg' },
+            WIDTHS.map((width) =>
+              h('button', {
+                key: width,
+                type: 'button',
+                'aria-pressed': prefs.width === width,
+                onClick: () => onChange({ width }),
+              }, t(`width${width.charAt(0).toUpperCase()}${width.slice(1)}`))))))
+    }
+
+    function nearest(list, value) {
+      let best = list[0]
+      let bestDelta = Infinity
+      for (const entry of list) {
+        const delta = Math.abs(entry - value)
+        if (delta < bestDelta) {
+          best = entry
+          bestDelta = delta
+        }
+      }
+      return best
+    }
+
+    /** The contents list. */
+    /**
+     * Table of contents.
+     *
+     * An EPUB's own TOC is preferred over the spine: it is the author's
+     * structure, with real section titles and nesting, and an entry can point
+     * into the middle of a chapter through an anchor. Formats without one fall
+     * back to the chapter list. Parent rows with children can be collapsed, so a
+     * long book stays navigable in a narrow column.
+     */
+    function Toc(props) {
+      const { chapters, toc, activeIndex, fragment, onSelect, collapsed, onToggle, t } = props
+      const rows = Array.isArray(toc) && toc.length > 0
+        ? toc.map((entry) => ({
+            key: entry.id,
+            title: entry.title,
+            level: entry.level ?? 0,
+            chapterIndex: entry.chapterIndex,
+            fragment: entry.fragment,
+            // A TOC entry whose link did not resolve to a spine chapter is
+            // shown but disabled: clicking it would jump nowhere.
+            usable: entry.chapterIndex >= 0 && entry.chapterIndex < chapters.length,
+          }))
+        : chapters.map((chapter, index) => ({
+            key: chapter.id,
+            title: chapter.title,
+            level: 0,
+            chapterIndex: index,
+            fragment: '',
+            usable: true,
+          }))
+
+      if (rows.length === 0) {
+        return h('nav', { className: 'ebr_toc', 'aria-label': t('toc') },
+          h('div', { className: 'ebr_tocEmpty' }, t('tocEmpty')))
+      }
+
+      // A collapsed parent hides only the deeper rows that follow it, which is
+      // the conventional tree behaviour and needs no explicit child list.
+      let hiddenUnder = -1
+      const rendered = []
+      for (let index = 0; index < rows.length; index += 1) {
+        const row = rows[index]
+        if (hiddenUnder >= 0) {
+          if (row.level > hiddenUnder) continue
+          hiddenUnder = -1
+        }
+        const hasChildren = rows[index + 1] !== undefined && rows[index + 1].level > row.level
+        const isCollapsed = hasChildren && collapsed.has(`${row.level}:${index}`)
+        if (isCollapsed) hiddenUnder = row.level
+
+        const current = row.chapterIndex === activeIndex
+          && (row.fragment === '' || row.fragment === fragment)
+        rendered.push(h('button', {
+          key: row.key,
+          type: 'button',
+          className: `ebr_tocRow${current ? ' ebr_tocRow--active' : ''}${row.level > 0 ? ' ebr_tocRow--sub' : ''}`,
+          title: row.title,
+          'aria-current': current ? 'location' : undefined,
+          'aria-label': hasChildren
+            ? `${row.title ?? ''} — ${isCollapsed ? t('tocExpand') : t('tocCollapse')}`
+            : row.title,
+          disabled: !row.usable,
+          onClick: () => {
+            if (hasChildren) onToggle(`${row.level}:${index}`)
+            if (row.usable) onSelect(row.chapterIndex, row.fragment)
+          },
+        },
+          hasChildren ? h('span', { className: 'ebr_tocCaret', 'aria-hidden': true }, isCollapsed ? '▸' : '▾') : null,
+          h('span', null, row.title ?? t('chapter').replace('{n}', String(row.chapterIndex + 1)))))
+      }
+
+      return h('nav', { className: 'ebr_toc', 'aria-label': t('toc') }, rendered)
+    }
+
+    /**
+     * One chapter's rendered body.
+     *
+     * The sanitised fragment is inserted through a ref because React cannot
+     * render a DocumentFragment. Images then load one by one: each `<img>` is
+     * cleared to a quiet placeholder, and a Blob URL replaces its source as the
+     * archive entry finishes inflating. Extracting every image up front would be
+     * simpler and would make a photo-heavy book stall before its first word
+     * appeared.
+     */
+    function ChapterBody(props) {
+      const { chapter, assetOf, t, className } = props
+      const host = React.useRef(null)
+
+      React.useEffect(() => {
+        const mount = host.current
+        if (mount === null) return undefined
+        mount.textContent = ''
+
+        if (typeof chapter.text === 'string') {
+          const pre = document.createElement('div')
+          pre.className = 'ebr_pre'
+          // One newline is a paragraph break in a text book. Chinese novels —
+          // the main audience for the TXT path — put exactly one `\n` between
+          // paragraphs, so splitting on a blank line would render the whole
+          // chapter as one unbroken block.
+          for (const paragraph of chapter.text.split(/\n+/)) {
+            if (paragraph.trim() === '') continue
+            const p = document.createElement('p')
+            p.textContent = paragraph
+            pre.appendChild(p)
+          }
+          mount.appendChild(pre)
+          return undefined
+        }
+
+        if (typeof chapter.html !== 'string' || chapter.html.trim() === '') return undefined
+
+        const fragment = sanitizeHtml(chapter.html, (src) => {
+          const asset = assetOf?.(src)
+          return asset === undefined ? undefined : asset.path
+        })
+        mount.appendChild(fragment)
+
+        let cancelled = false
+        const created = []
+        for (const img of mount.querySelectorAll('img[data-ebr-asset]')) {
+          const archivePath = img.getAttribute('data-ebr-asset')
+          if (archivePath === null) continue
+          img.removeAttribute('data-ebr-asset')
+          const asset = assetOf?.(archivePath, true)
+          if (asset === undefined) {
+            img.remove()
+            continue
+          }
+          // Keep the box, not the pixels: a late image must not reflow the text
+          // the reader is already looking at.
+          img.setAttribute('alt', asset.alt ?? '')
+          void asset.loadBytes().then((data) => {
+            if (cancelled || data === undefined) return
+            // A fresh URL per mount is deliberate: bytes are cached on the
+            // book, but this URL's lifetime belongs to this chapter mount.
+            const url = URL.createObjectURL(new Blob([data], { type: asset.type }))
+            created.push(url)
+            img.setAttribute('src', url)
+          }, () => {
+            img.remove()
+          })
+        }
+
+        return () => {
+          cancelled = true
+          for (const url of created) URL.revokeObjectURL(url)
+        }
+      }, [chapter, assetOf])
+
+      if (chapter.empty !== undefined) {
+        return h('div', { className: 'ebr_notice' },
+          h('span', { className: 'ebr_noticeTitle' }, t('emptyChapter')),
+          h('span', null, chapter.empty))
+      }
+
+      return h('div', { className, ref: host })
+    }
+
+    /** The whole reading surface for one file. */
+    function Reader(props) {
+      const { tab } = props
+      const t = props.t
+      const sessionId = props.sessionId
+      const path = props.path
+
+      const [state, setState] = React.useState({ status: 'loading' })
+      const [prefs, setPrefs] = React.useState(readPrefs)
+      const [showSettings, setShowSettings] = React.useState(false)
+      const [showToc, setShowToc] = React.useState(prefs.toc)
+      const [index, setIndex] = React.useState(0)
+      // A TOC entry may point into the middle of a chapter. The id of the
+      // element to land on is kept separately from the chapter index, so a
+      // later click on the same chapter still lands on the right section.
+      const [fragment, setFragment] = React.useState('')
+      const [collapsedToc, setCollapsedToc] = React.useState(() => new Set())
+      const [attempt, setAttempt] = React.useState(0)
+      const [showLibrary, setShowLibrary] = React.useState(false)
+      // The fraction of the current chapter scrolled through, 0..1. It is a
+      // state rather than a ref because the progress bar renders it.
+      const [fraction, setFraction] = React.useState(0)
+
+      const pageRef = React.useRef(null)
+      // True only while a restore/anchor jump is setting scrollTop. The scroll
+      // event that follows must not overwrite the fraction we just restored.
+      const restoringScroll = React.useRef(false)
+      // Blob URLs the PDF "open externally" action handed the browser. They are
+      // revoked when the reader unmounts, not on click, because the new tab may
+      // take a moment to start fetching.
+      const objectUrls = React.useRef([])
+      React.useEffect(() => () => {
+        for (const url of objectUrls.current) URL.revokeObjectURL(url)
+        objectUrls.current = []
+      }, [])
+
+      React.useEffect(() => {
+        writePrefs(prefs)
+      }, [prefs])
+
+      // Each load owns one AbortController: a newer attempt, a tab switch, or the
+      // tab ending must retire the read rather than race it into the view.
+      React.useEffect(() => {
+        const controller = new AbortController()
+        const lifetime = tab?.signal === undefined
+          ? controller
+          : { signal: AbortSignal.any([controller.signal, tab.signal]), abort: () => controller.abort() }
+        setState({ status: 'loading' })
+        setIndex(0)
+
+        void (async () => {
+          try {
+            const bytes = await fetchBook(sessionId, path, lifetime.signal)
+            if (lifetime.signal.aborted) return
+            const book = await parseBook(bytes, path)
+            if (lifetime.signal.aborted) return
+            if (book.drm === true) {
+              setState({ status: 'error', error: t('drm') })
+              return
+            }
+            // Resume where this book was last read. A stale chapter index —
+            // the file was edited since — is ignored rather than clamped, so
+            // the reader never lands in the wrong section silently.
+            const saved = readProgress(path)
+            if (saved !== undefined && saved.chapter < book.chapters.length) {
+              setIndex(saved.chapter)
+              setFraction(saved.fraction)
+              setFragment('')
+            } else {
+              setIndex(0)
+              setFraction(0)
+            }
+            setState({ status: 'ready', book })
+          } catch (error) {
+            if (lifetime.signal.aborted) return
+            // The fetch attaches the host's machine code to the message; the
+            // limit rides along when the host refused an oversized file.
+            const code = error?.message ?? String(error)
+            setState({ status: 'error', error: explainFailure(t, code, error?.limit) })
+          }
+        })()
+
+        return () => {
+          controller.abort()
+        }
+      }, [sessionId, path, attempt, t])
+
+      // Blob URLs live inside each chapter body and are revoked by its cleanup,
+      // so nothing accumulates across chapters.
+      const book = state.status === 'ready' ? state.book : null
+      const chapters = book?.chapters ?? []
+      const chapter = chapters[index]
+
+      /**
+       * Resolve a chapter's `src` to an asset.
+       *
+       * Called twice per image: once during sanitising with the raw reference,
+       * to learn the archive path, and once with that path to get the loader.
+       */
+      const assetOf = React.useCallback((reference, isArchivePath) => {
+        if (book === null || book.assets === undefined) return undefined
+        if (isArchivePath === true) return book.assets.get(reference)
+        const raw = String(reference ?? '')
+        // A remote or data image is refused: a book must not be able to report
+        // what is being read to a third party.
+        if (/^(?:[a-z]+:|\/\/)/i.test(raw)) return undefined
+        const base = chapter?.archivePath
+        if (base === undefined) return undefined
+        const resolved = resolveArchivePath(archiveDirOf(base), raw)
+        return book.assets.get(resolved.path)
+      }, [book, chapter])
+
+      // Landing on a chapter: no anchor means the top, and that is also what a
+      // plain next/prev press wants. A TOC entry with a fragment lands on the
+      // matching element instead, which is why the anchor is applied in the
+      // same effect that observes the chapter change.
+      React.useEffect(() => {
+        const page = pageRef.current
+        if (page === null || state.status !== 'ready') return undefined
+
+        restoringScroll.current = true
+        if (fragment !== '') {
+          // The chapter body is written imperatively in ChapterBody's effect.
+          // Effects on the parent run after those on the child, so by the time
+          // this runs the fragment's element is already in the document.
+          const target = page.querySelector(`[id=${CSS.escape(fragment)}], [name=${CSS.escape(fragment)}]`)
+          if (target !== null) {
+            page.scrollTop = Math.max(0, target.offsetTop - page.offsetTop - 12)
+          }
+        } else {
+          // A saved fraction is relative to the scrollable height, which is why
+          // it survives a font-size or width change. At the top it is 0.
+          const range = page.scrollHeight - page.clientHeight
+          page.scrollTop = range > 0 ? range * fraction : 0
+        }
+        // Browsers dispatch the scroll event asynchronously, after this effect
+        // returns. Clear the flag on the next frame rather than immediately.
+        const handle = requestAnimationFrame(() => { restoringScroll.current = false })
+        return () => cancelAnimationFrame(handle)
+      }, [index, fragment, state.status])
+
+      const go = React.useCallback((next, nextFragment = '') => {
+        setIndex((current) => clamp(next, 0, Math.max(0, chapters.length - 1)))
+        setFragment(nextFragment)
+      }, [chapters.length])
+
+      // Track how far through the chapter the reader is, and remember it. A
+      // scroll event fires often, but the state write is cheap and the storage
+      // write is throttled by comparing the rounded value.
+      React.useEffect(() => {
+        const page = pageRef.current
+        if (page === null || state.status !== 'ready') return undefined
+        let lastWritten = -1
+        const onScroll = () => {
+          if (restoringScroll.current) return
+          const range = page.scrollHeight - page.clientHeight
+          const next = range > 0 ? clamp(page.scrollTop / range, 0, 1) : 0
+          setFraction(next)
+          const rounded = Math.round(next * 100) / 100
+          if (rounded !== lastWritten) {
+            lastWritten = rounded
+            writeProgress(path, index, rounded)
+          }
+        }
+        page.addEventListener('scroll', onScroll, { passive: true })
+        return () => page.removeEventListener('scroll', onScroll)
+      }, [index, path, state.status])
+
+      // Changing chapter is itself a position worth remembering, even when the
+      // new chapter is shorter than the viewport and never fires a scroll.
+      // `fraction` here is the value restored for this chapter, so writing it
+      // does not undo a resume.
+      React.useEffect(() => {
+        if (state.status === 'ready' && book !== null) writeProgress(path, index, fraction)
+      }, [index, path, state.status])
+
+      const theme = THEMES[prefs.theme] ?? THEMES.auto
+      const surfaceStyle = theme.bg === 'transparent'
+        ? {}
+        : { background: theme.bg, color: theme.fg, borderRadius: 10 }
+      const readStyle = {
+        '--ebr-font-size': `${prefs.fontSize}px`,
+        '--ebr-line-height': String(prefs.lineHeight),
+      }
+      const isPdf = book !== null && book.format === 'pdf'
+
+      const head = h('div', { className: 'ebr_head' },
+        h('span', { className: 'ebr_title', title: path },
+          book?.title ?? titleOfPath(path),
+          book?.author !== undefined ? h('span', { className: 'ebr_sub' }, ` · ${book.author}`) : null),
+        h('div', { className: 'ebr_tools' },
+          // The table of contents and the reading settings describe reflowed
+          // text. A PDF keeps its own layout, so offering them there would be a
+          // control that does nothing.
+          isPdf ? null : h('button', {
+            type: 'button', className: 'ebr_btn', title: t('tocToggle'), 'aria-label': t('toc'),
+            'aria-pressed': showToc,
+            onClick: () => {
+              const next = !showToc
+              setShowToc(next)
+              setPrefs((current) => ({ ...current, toc: next }))
+            },
+          }, h(TocIcon)),
+          isPdf ? null : h('button', {
+            type: 'button', className: 'ebr_btn', title: t('settings'), 'aria-label': t('settings'),
+            'aria-pressed': showSettings,
+            onClick: () => setShowSettings((current) => !current),
+          }, h(GearIcon)),
+          // The bookshelf is always available: it is the way out of a book that
+          // cannot be read, which is exactly when a user needs it.
+          h('button', {
+            type: 'button', className: 'ebr_btn', title: t('library'), 'aria-label': t('library'),
+            'aria-pressed': showLibrary,
+            onClick: () => setShowLibrary((current) => !current),
+          }, h(LibraryIcon)),
+          h('button', {
+            type: 'button', className: 'ebr_btn', title: t('prev'), 'aria-label': t('prev'),
+            disabled: index <= 0 || showLibrary || isPdf, onClick: () => go(index - 1),
+          }, h(ChevronIcon, { dir: 'left' })),
+          h('button', {
+            type: 'button', className: 'ebr_btn', title: t('next'), 'aria-label': t('next'),
+            disabled: index >= chapters.length - 1 || showLibrary || isPdf, onClick: () => go(index + 1),
+          }, h(ChevronIcon)),
+          h('button', {
+            type: 'button', className: 'ebr_btn', title: t('reload'), 'aria-label': t('reload'),
+            onClick: () => setAttempt((current) => current + 1),
+          }, h(RefreshIcon))))
+
+      // The bookshelf wins over every reading state, including failure: an
+      // unreadable book must not leave the reader with only a Retry button,
+      // because the fix for a broken book is usually a different book.
+      let body
+      if (showLibrary) {
+        body = h(LibraryPage, {
+          t,
+          sessionId,
+          onOpenResource: (address) => {
+            setShowLibrary(false)
+            props.onOpenResource?.(address)
+          },
+        })
+      } else if (state.status === 'loading') {
+        body = h('div', { className: 'ebr_notice' },
+          h('span', { className: 'ebr_row' }, h('span', { className: 'ebr_spin' }), t('loading')))
+      } else if (state.status === 'error') {
+        body = h('div', { className: 'ebr_notice' },
+          h('span', { className: 'ebr_noticeTitle ebr_error' }, t('loadFailed')),
+          h('span', null, state.error),
+          h('div', { className: 'ebr_row', style: { gap: 8, marginTop: 4 } },
+            h('button', {
+              type: 'button', className: 'ebr_btn',
+              onClick: () => setAttempt((current) => current + 1),
+            }, t('retry')),
+            h('button', {
+              type: 'button', className: 'ebr_btn',
+              onClick: () => setShowLibrary(true),
+            }, t('openFile'))))
+      } else if (book !== null && book.format === 'pdf') {
+        // A PDF is shown inline through the platform viewer, which keeps the
+        // page in the sidebar instead of sending the reader to a second tab for
+        // something they already opened here.
+        body = h('div', { className: 'ebr_main' },
+          h(PdfFrame, { t, bytes: book.pdfBytes, registerUrl: (url) => objectUrls.current.push(url) }))
+      } else {
+        body = h('div', { className: 'ebr_main' },
+          showToc ? h(Toc, {
+            chapters,
+            toc: book?.toc,
+            activeIndex: index,
+            fragment,
+            collapsed: collapsedToc,
+            onToggle: (key) => setCollapsedToc((current) => {
+              const next = new Set(current)
+              if (next.has(key)) next.delete(key)
+              else next.add(key)
+              return next
+            }),
+            onSelect: go,
+            t,
+          }) : null,
+          h('div', { className: 'ebr_page', ref: pageRef },
+            h('div', {
+              className: `ebr_pageInner ebr_pageInner--${prefs.width}`,
+              style: { ...surfaceStyle, ...readStyle },
+            },
+            h(ChapterBody, {
+              chapter: chapter ?? { id: 'none', empty: '' },
+              assetOf,
+              t,
+              className: 'ebr_read',
+            }))))
+      }
+
+      // The progress rail belongs between the header and the page: it is part
+      // of reading, not of the library or an error, so it is omitted there.
+      const progressRail = state.status === 'ready' && book !== null && !showLibrary && !isPdf
+        ? h('div', { className: 'ebr_progress', 'aria-label': t('readingProgress') },
+            h('div', {
+              className: 'ebr_progressTrack',
+              role: 'progressbar',
+              'aria-valuemin': 0,
+              'aria-valuemax': 100,
+              'aria-valuenow': Math.round(fraction * 100),
+            }, h('span', {
+              className: 'ebr_progressFill',
+              style: { width: `${Math.round(fraction * 100)}%` },
+            })),
+            h('span', { className: 'ebr_progressText' },
+              `${t('chapterShort').replace('{n}', String(index + 1))} / ${chapters.length} · ${Math.round(fraction * 100)}%`))
+        : null
+
+      return h('div', { className: 'ebr' },
+        head,
+        progressRail,
+        showSettings
+          ? h(Settings, {
+              prefs,
+              t,
+              onChange: (patch) => setPrefs((current) => ({ ...current, ...patch })),
+              onClose: () => setShowSettings(false),
+            })
+          : null,
+        body)
+    }
+
+    /**
+     * A PDF page, rendered by the browser's own viewer.
+     *
+     * The bytes are handed over as a Blob URL rather than a `data:` URL: a large
+     * book would otherwise inflate by a third and blow past the URL length the
+     * same document already fits inside. The Blob URL is revoked on unmount, and
+     * also registered with the reader so quitting mid-load does not leak it.
+     */
+    function PdfFrame(props) {
+      const { t, bytes, registerUrl } = props
+      const [url, setUrl] = React.useState(null)
+
+      React.useEffect(() => {
+        const created = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }))
+        registerUrl?.(created)
+        setUrl(created)
+        return () => URL.revokeObjectURL(created)
+      }, [bytes, registerUrl])
+
+      // A PDF that refuses to render (an encrypted book, a corrupt file) shows
+      // the browser's own error inside the frame; offering the raw file is the
+      // only recourse the sidebar can add.
+      return h('div', { className: 'ebr_main', style: { flexDirection: 'column', gap: 6, padding: 6 } },
+        h('span', { className: 'ebr_sub', style: { padding: '0 4px' } }, t('pdfNote')),
+        url === null
+          ? null
+          : h('iframe', {
+              className: 'ebr_pdf',
+              src: `${url}#view=FitH`,
+              title: t('guide.title'),
+              // The viewer needs its own script context; the PDF bytes are the
+              // only thing it may load.
+              sandbox: 'allow-scripts allow-same-origin',
+            }))
+    }
+
+    /**
+     * The opened entry point: an address, or nothing yet.
+     *
+     * An `absolute` address carries no session, and the host route reads such a
+     * path without one. The row's own session still names the workspace the
+     * library would scan, so a book opened that way keeps the bookshelf usable.
+     */
+    function EbookTab(props) {
+      const { useTabInfo, t, sessionId, onOpenResource } = props
+      const info = useTabInfo()
+      const parsed = parseFileAddress(info?.tab?.contentId)
+
+      if (parsed !== undefined) {
+        return h(Reader, {
+          t,
+          // An absolute address has no session of its own; the route accepts an
+          // empty one for a fully absolute path.
+          sessionId: parsed.scope === 'session' ? parsed.sessionId : (sessionId ?? ''),
+          path: parsed.path,
+          absolute: parsed.scope !== 'session',
+          tab: info?.tab,
+          onOpenResource,
+        })
+      }
+
+      return h(LibraryPage, { t, sessionId, onOpenResource })
+    }
+
+    /** The page shown when the type is opened without a book. */
+    function LibraryPage(props) {
+      const { t, sessionId, onOpenResource } = props
+      const [entries, setEntries] = React.useState(null)
+      const [error, setError] = React.useState(null)
+      const [typed, setTyped] = React.useState('')
+
+      React.useEffect(() => {
+        const controller = new AbortController()
+        setEntries(null)
+        void fetchLibrary(sessionId, controller.signal).then((found) => {
+          if (!controller.signal.aborted) setEntries(found)
+        }, (cause) => {
+          if (!controller.signal.aborted) {
+            setEntries([])
+            setError(cause?.message ?? String(cause))
+          }
+        })
+        return () => controller.abort()
+      }, [sessionId])
+
+      const open = (path) => onOpenResource?.(fileAddressFor(sessionId, path))
+
+      return h('div', { className: 'ebr' },
+        h('div', { className: 'ebr_head' },
+          h('span', { className: 'ebr_title' }, h(BookIcon, { size: 14 }), ' ', t('library'))),
+        h('div', { className: 'ebr_lib' },
+          h('div', { className: 'ebr_path' },
+            h('input', {
+              className: 'ebr_input',
+              placeholder: t('pathPromptHint'),
+              'aria-label': t('pathPrompt'),
+              value: typed,
+              onChange: (event) => setTyped(event.target.value),
+              onKeyDown: (event) => {
+                if (event.key === 'Enter' && typed.trim() !== '') open(typed.trim())
+              },
+            }),
+            h('button', {
+              type: 'button', className: 'ebr_btn',
+              disabled: typed.trim() === '',
+              onClick: () => open(typed.trim()),
+            }, t('go'))),
+          error !== null ? h('div', { className: 'ebr_notice ebr_error' }, error) : null,
+          entries === null
+            ? h('div', { className: 'ebr_notice' },
+                h('span', { className: 'ebr_row' }, h('span', { className: 'ebr_spin' }), t('libraryScanning')))
+            : entries.length === 0
+              ? h('div', { className: 'ebr_tocEmpty' }, t('libraryEmpty'))
+              : entries.map((entry) =>
+                  h('button', {
+                    key: entry.path, type: 'button', className: 'ebr_libRow',
+                    title: entry.path,
+                    onClick: () => open(entry.path),
+                  },
+                  h('span', { className: 'ebr_libName' }, entry.name),
+                  h('span', { className: 'ebr_libKind' }, PARSE_SUFFIXES[suffixOf(entry.name)] ?? '')))))
+    }
+
+    /** The chip title: the file's own name, so two books never look identical. */
+    function EbookTitle(props) {
+      const info = props.useTabInfo()
+      const parsed = parseFileAddress(info?.tab?.contentId)
+      const name = parsed !== undefined ? titleOfPath(parsed.path) : props.t('guide.title')
+      return h('span', { className: 'ebr_row', style: { gap: 5, minWidth: 0 } },
+        h(BookIcon, { size: 13 }),
+        h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, name))
+    }
+
+    /* ------------------------------------------------------------ apply */
+
+    /**
+     * Whether this type should take a file link over from the shipped viewers.
+     *
+     * Claiming is by suffix only: reading the head of every file link to sniff
+     * it would make the sidebar issue a request for every `.png` a chat happens
+     * to reference. The parser sniffs again once it has the bytes, so a renamed
+     * book still opens correctly once it has been claimed.
+     */
+    function canOpen(address) {
+      const parsed = parseFileAddress(address)
+      if (parsed === undefined) return false
+      return suffixOf(parsed.path) in CLAIM_SUFFIXES
+    }
+
+    function apply(ctx) {
+      const boundT = (() => {
+        try {
+          const bind = ctx.locale?.bind
+          if (typeof bind === 'function') return bind.call(ctx.locale, NS)
+        } catch {
+          // Fall through to the built-in dictionary.
+        }
+        return (key) => zh[key] ?? en[key] ?? key
+      })()
+
+      ctx.effect(() => {
+        const style = document.createElement('style')
+        style.setAttribute('data-dsh-plugin', NS)
+        style.textContent = css
+        document.head.appendChild(style)
+        return () => {
+          style.remove()
+        }
+      }, `${NS}: styles`)
+
+      ctx.effect(() => {
+        if (typeof ctx.locale?.register !== 'function') return undefined
+        return ctx.locale.register(NS, { zh, en })
+      }, `${NS}: dictionaries`)
+
+      // Stage one: the type itself.
+      ctx.effect(() => ctx.sidebarRightTabs.register({
+        id: ID,
+        kind: KIND,
+        // A reader opens one book per tab; two panes may show two books.
+        patterns: PATTERNS,
+        // `extension` outranks the shipped viewers, which is what lets a book
+        // link open here instead of in the plain-text preview.
+        priority: 'extension',
+        canOpen,
+        title: (address) => {
+          const parsed = parseFileAddress(address)
+          return parsed !== undefined ? titleOfPath(parsed.path) : boundT('guide.title')
+        },
+        guide: [{
+          id: 'ebook',
+          order: 30,
+          title: () => boundT('guide.title'),
+          description: () => boundT('guide.description'),
+          icon: BookIcon,
+        }],
+      }), `${NS}: tab type`)
+
+      // Stage two: the body and the chip title, under the same id.
+      ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+        name: 'sidebar.right.pane.tab',
+        key: ID,
+        locale: NS,
+        inject: (sessionId) => ({
+          sessionId,
+          t: boundT,
+          onOpenResource: (address) => {
+            try {
+              ctx.sidebarRight.openResource(address)
+            } catch (error) {
+              console.error('[dsh-ebook-reader] could not open', address, error)
+            }
+          },
+        }),
+      }, EbookTab)), `${NS}: tab body`)
+
+      ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+        name: 'sidebar.right.pane.tab.title',
+        key: ID,
+        locale: NS,
+        inject: () => ({ t: boundT }),
+      }, EbookTitle)), `${NS}: tab title`)
+    }
+
+    return { inject: ['slots', 'locale', 'sidebarRightTabs', 'sidebarRight'], apply }
+  },
+})

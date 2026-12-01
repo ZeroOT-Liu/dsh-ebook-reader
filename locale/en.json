@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Ebook reader",
+    "description": "Read EPUB, MOBI, AZW3, FB2 and TXT books in the right sidebar, with a table of contents and adjustable font size, line height and page colours.",
+    "detail": "docs/DETAIL.md"
+  }
+}

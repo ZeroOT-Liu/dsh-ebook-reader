@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "电子书阅读器",
+    "description": "在右侧栏直接阅读 EPUB、MOBI、AZW3、FB2 与 TXT 电子书，支持章节目录跳转、字号行距调节和多套背景配色。",
+    "detail": "docs/DETAIL.md"
+  }
+}
