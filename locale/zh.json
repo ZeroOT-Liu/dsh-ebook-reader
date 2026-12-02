@@ -12,5 +12,6 @@
   "removeFromShelf": "从书架移除",
   "shelfEmpty": "书架还是空的。输入路径添加一本书，或在工作区里找到书后点开。",
   "savedHere": "已加入书架",
-  "workspaceBooks": "当前工作区的书"
+  "workspaceBooks": "当前工作区的书",
+  "errDamaged": "文件内容异常，无法安全打开（可能已损坏或过大）。请换一个文件，或转成 EPUB 后重试。"
 }

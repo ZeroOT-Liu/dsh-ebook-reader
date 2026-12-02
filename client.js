@@ -168,6 +168,7 @@ window.__ModuleLoader__.load({
       'errOutsideRoots': '这个路径不在允许读取的目录里。',
       'errNoWorkspace': '当前会话没有工作目录，请改用绝对路径。',
       'errNotEpub': '这个文件不是完好的 EPUB 包。',
+      'errDamaged': '文件内容异常，无法安全打开（可能已损坏或过大）。请换一个文件，或转成 EPUB 后重试。',
     }
 
     const en = {
@@ -259,6 +260,7 @@ window.__ModuleLoader__.load({
       'errOutsideRoots': 'That path is not inside a readable directory.',
       'errNoWorkspace': 'This session has no working directory, so use an absolute path.',
       'errNotEpub': 'That file is not a valid EPUB package.',
+      'errDamaged': 'The file looks damaged or too large to open safely. Try another file, or convert it to EPUB and retry.',
     }
 
     /* ------------------------------------------------------------ styles */
@@ -431,6 +433,7 @@ window.__ModuleLoader__.load({
 .ebr_addBtn:disabled { opacity: .6; cursor: default; }
 .ebr_shelfRow { display: flex; align-items: center; gap: 4px; }
 .ebr_shelfRow .ebr_libRow { flex: 1 1 auto; min-width: 0; }
+.ebr_delBtn { flex: 0 0 auto; color: var(--dsh-alias-error-text, #e06060); }
 .ebr_libRow { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
   border: 0; background: transparent; color: var(--dsw-alias-label-secondary, inherit);
   border-radius: 7px; padding: 6px 8px; cursor: pointer; font: inherit; font-size: 12px; }
@@ -999,10 +1002,16 @@ window.__ModuleLoader__.load({
       const nameLength = view.getUint16(header + 26, true)
       const extraLength = view.getUint16(header + 28, true)
       const start = header + 30 + nameLength + extraLength
+      if (start < 0 || start > bytes.length || entry.compressedSize > bytes.length) {
+        throw new Error(`corrupt entry "${entry.name}"`)
+      }
       const raw = bytes.subarray(start, start + entry.compressedSize)
       if (entry.method === 0) return raw.slice()
       if (entry.method !== 8) throw new Error(`unsupported compression in "${entry.name}"`)
       if (typeof DecompressionStream !== 'function') throw new Error('this browser cannot inflate ZIP entries')
+      // Guard the declared size: a corrupt ZIP can claim a huge uncompressed
+      // length, and an unbounded inflate would exhaust the renderer's memory.
+      safeInflatedSize(bytes, entry.uncompressedSize, entry.name)
       const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
       return new Uint8Array(await new Response(stream).arrayBuffer())
     }
@@ -1496,6 +1505,9 @@ window.__ModuleLoader__.load({
         }
 
         const size = out.reduce((sum, chunk) => sum + chunk.length, 0)
+        if (!Number.isFinite(size) || size > 512 * 1024 * 1024) {
+          throw new Error('book text too large to read')
+        }
         const result = new Uint8Array(size)
         let at = 0
         for (const chunk of out) { result.set(chunk, at); at += chunk.length }
@@ -1694,15 +1706,28 @@ window.__ModuleLoader__.load({
      * an 11-bit distance and a 3-bit length.
      */
     function decompressPalmDoc(input, expectedLength) {
-      const capacity = expectedLength > 0 ? expectedLength + 32 : input.length * 10
-      const out = new Uint8Array(capacity)
+      // A corrupt file can claim a multi-gigabyte textLength in its header.
+      // Never trust it for allocation: grow geometrically from a small start
+      // and cap at a sane size so a bad file fails with a readable error
+      // instead of an "Array buffer allocation failed" browser panic.
+      const MAX_DECOMPRESSED = 512 * 1024 * 1024
+      const hint = Number.isFinite(expectedLength) && expectedLength > 0
+        ? Math.min(Math.floor(expectedLength) + 32, MAX_DECOMPRESSED)
+        : input.length * 10 + 32
+      let capacity = Math.max(4096, Math.min(hint, 4 * 1024 * 1024))
+      let out = new Uint8Array(capacity)
       let written = 0
       let cursor = 0
       const push = (byte) => {
-        if (written < out.length) {
-          out[written] = byte
-          written += 1
+        if (written >= capacity) {
+          if (capacity >= MAX_DECOMPRESSED) throw new Error('book text too large to read')
+          capacity = Math.min(capacity * 2, MAX_DECOMPRESSED)
+          const grown = new Uint8Array(capacity)
+          grown.set(out.subarray(0, written))
+          out = grown
         }
+        out[written] = byte
+        written += 1
       }
 
       while (cursor < input.length) {
@@ -1734,6 +1759,15 @@ window.__ModuleLoader__.load({
         }
       }
       return out.subarray(0, written)
+    }
+
+    /** Guard a ZIP entry's declared size against a corrupt/huge value. */
+    function safeInflatedSize(bytes, declared, name) {
+      const MAX_ENTRY = 256 * 1024 * 1024
+      if (!Number.isFinite(declared) || declared < 0 || declared > MAX_ENTRY) {
+        throw new Error(`chapter too large in "${name}"`)
+      }
+      return declared
     }
 
     function splitMobiText(text) {
@@ -2073,6 +2107,9 @@ window.__ModuleLoader__.load({
       if (code.includes('no workspace')) return t('errNoWorkspace')
       if (code.includes('not a ZIP') || code.includes('no META-INF')) return t('errNotEpub')
       if (code.includes('DRM')) return t('drm')
+      if (code.toLowerCase().includes('array buffer allocation failed')
+        || code.includes('too large')
+        || code.includes('invalid typed array length')) return t('errDamaged')
       return code
     }
 
@@ -3233,7 +3270,6 @@ window.__ModuleLoader__.load({
       const [typed, setTyped] = React.useState('')
       const [filter, setFilter] = React.useState('')
       const [sort, setSort] = React.useState('recent')
-      const [showRemove, setShowRemove] = React.useState(false)
       const [picking, setPicking] = React.useState(false)
 
       // Fetch the shared shelf on mount. This is the same document in every
@@ -3359,13 +3395,7 @@ window.__ModuleLoader__.load({
               title: sort === 'recent' ? t('sortRecent') : t('sortName'),
               'aria-label': t('sortToggle'),
               onClick: () => setSort((current) => current === 'recent' ? 'name' : 'recent'),
-            }, sort === 'recent' ? '🕘' : 'A⅍'),
-            h('button', {
-              type: 'button', className: 'ebr_btn',
-              title: t('removeFromShelf'), 'aria-label': t('removeFromShelf'),
-              'aria-pressed': showRemove,
-              onClick: () => setShowRemove((current) => !current),
-            }, '✕')),
+            }, sort === 'recent' ? '🕘' : 'A⅍')),
           error !== null ? h('div', { className: 'ebr_notice ebr_error' }, error) : null,
           shelfRows.length === 0
             ? h('div', { className: 'ebr_tocEmpty' }, t('shelfEmpty'))
@@ -3383,20 +3413,19 @@ window.__ModuleLoader__.load({
                     h('span', { className: 'ebr_libName' }, entry.name),
                     chapterText !== null ? h('span', { className: 'ebr_libKind' }, chapterText) : null,
                     h('span', { className: 'ebr_libKind' }, PARSE_SUFFIXES[suffixOf(entry.name)] ?? '')),
-                  showRemove
-                    ? h('button', {
-                        type: 'button', className: 'ebr_btn',
-                        title: t('removeFromShelf'), 'aria-label': t('removeFromShelf'),
-                        onClick: () => {
-                          removeFromShelf(entry.path)
-                          setShelf((current) => {
-                            const books = { ...(current.books ?? {}) }
-                            delete books[entry.path]
-                            return { books, progress: current.progress ?? {} }
-                          })
-                        },
-                      }, '✕')
-                    : null)
+                  // Every book carries its own delete button — no toggle mode.
+                  h('button', {
+                    type: 'button', className: 'ebr_btn ebr_delBtn',
+                    title: t('removeFromShelf'), 'aria-label': `${t('removeFromShelf')} ${entry.name}`,
+                    onClick: () => {
+                      removeFromShelf(entry.path)
+                      setShelf((current) => {
+                        const books = { ...(current.books ?? {}) }
+                        delete books[entry.path]
+                        return { books, progress: current.progress ?? {} }
+                      })
+                    },
+                  }, '✕'))
               }),
           addRows.length > 0
             ? h('div', { className: 'ebr_tocEmpty', style: { marginTop: 8 } }, t('workspaceBooks'))

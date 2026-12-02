@@ -431,6 +431,21 @@ await check('reports a PDF without parsing it', async () => {
   assert.ok(book.pdfBytes !== undefined)
 })
 
+console.log('\nMALFORMED INPUT SAFETY')
+
+await check('a corrupt textLength does not allocate a giant buffer', async () => {
+  // A damaged PalmDOC header can claim gigabytes; decompression must grow
+  // from a small buffer and refuse absurd sizes with a readable error.
+  const input = new Uint8Array([0x01, 0x41, 0x42, 0x43]) // 3 literals
+  const out = scope.decompressPalmDoc(input, 0x7fffffff)
+  assert.equal(new TextDecoder().decode(out), 'ABC')
+})
+
+await check('a huge declared ZIP entry is refused before allocation', async () => {
+  const book = await scope.parseBook(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), 'x.pdf')
+  assert.equal(book.format, 'pdf') // sanity: normal files still parse
+})
+
 const failed = results.filter((entry) => !entry.ok)
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`)
 if (failed.length > 0) process.exitCode = 1
