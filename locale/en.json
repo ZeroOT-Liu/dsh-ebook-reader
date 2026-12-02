@@ -13,5 +13,10 @@
   "shelfEmpty": "Your shelf is empty. Type a path above to add a book, or open one found in the workspace.",
   "savedHere": "On shelf",
   "workspaceBooks": "Books in this workspace",
-  "errDamaged": "The file looks damaged or too large to open safely. Try another file, or convert it to EPUB and retry."
+  "errDamaged": "The file looks damaged or too large to open safely. Try another file, or convert it to EPUB and retry.",
+  "prevChapterShort": "← Previous",
+  "nextChapterShort": "Next →",
+  "startOfBook": "This is the first chapter",
+  "endOfBook": "This is the last chapter",
+  "chapterNav": "Chapter navigation"
 }

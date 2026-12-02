@@ -130,6 +130,11 @@ window.__ModuleLoader__.load({
       'widthWide': '宽',
       'prev': '上一章',
       'next': '下一章',
+      'prevChapterShort': '← 上一章',
+      'nextChapterShort': '下一章 →',
+      'endOfBook': '已是最后一章',
+      'startOfBook': '已是第一章',
+      'chapterNav': '章节导航',
       'reload': '重新打开',
       'openFile': '打开文件',
       'library': '工作区里的电子书',
@@ -222,6 +227,11 @@ window.__ModuleLoader__.load({
       'widthWide': 'Wide',
       'prev': 'Previous chapter',
       'next': 'Next chapter',
+      'prevChapterShort': '← Previous',
+      'nextChapterShort': 'Next →',
+      'endOfBook': 'This is the last chapter',
+      'startOfBook': 'This is the first chapter',
+      'chapterNav': 'Chapter navigation',
       'reload': 'Reopen',
       'openFile': 'Open a file',
       'library': 'Ebooks in this workspace',
@@ -323,6 +333,29 @@ window.__ModuleLoader__.load({
 .ebr_tocRow--sub { padding-left: 22px; font-size: 11px; }
 .ebr_tocEmpty { padding: 14px 12px; color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); font-size: 12px; }
 .ebr_tocCaret { display: inline-block; width: 12px; flex: 0 0 auto; opacity: .7; }
+/* The row being read carries a coloured caret and a left rule so the eye finds
+   it in a long list even when the highlight alone is subtle. */
+.ebr_tocRow--active .ebr_tocCaret { opacity: 1; }
+
+/* End-of-chapter navigation: one clear step forwards or backwards. */
+.ebr_chapNav { display: flex; gap: 8px; align-items: stretch; justify-content: space-between;
+  margin: 22px 0 8px; padding-top: 14px;
+  border-top: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.16)); }
+.ebr_chapBtn { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+  padding: 8px 10px; border-radius: 8px; cursor: pointer; font: inherit; text-align: left;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(127,127,127,.22));
+  background: var(--dsw-alias-bg-layer-1, transparent);
+  color: var(--dsw-alias-label-secondary, inherit); }
+.ebr_chapBtn:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.12));
+  border-color: var(--dsh-alias-link, #4d6bfe); }
+.ebr_chapBtn--next { text-align: right; align-items: flex-end; }
+.ebr_chapBtnDir { font-size: 11px; font-weight: 600; color: var(--dsh-alias-link, #4d6bfe); }
+.ebr_chapBtnTitle { font-size: 12px; max-width: 100%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
+.ebr_chapEdge { flex: 1 1 0; display: flex; align-items: center; justify-content: center;
+  font-size: 11px; padding: 8px 10px; border-radius: 8px;
+  border: 1px dashed var(--dsw-alias-border-l1, rgba(127,127,127,.2));
+  color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); }
 
 /* Reading progress: a thin rule under the header plus a text summary. */
 .ebr_progress { flex: 0 0 auto; padding: 0 10px 5px; }
@@ -2549,6 +2582,7 @@ window.__ModuleLoader__.load({
      */
     function Toc(props) {
       const { chapters, toc, activeIndex, fragment, onSelect, collapsed, onToggle, t } = props
+      const navRef = React.useRef(null)
       const rows = Array.isArray(toc) && toc.length > 0
         ? toc.map((entry) => ({
             key: entry.id,
@@ -2578,6 +2612,8 @@ window.__ModuleLoader__.load({
       // the conventional tree behaviour and needs no explicit child list.
       let hiddenUnder = -1
       const rendered = []
+      // Index of the row that matches the chapter being read, or -1.
+      let activeRowAt = -1
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index]
         if (hiddenUnder >= 0) {
@@ -2590,12 +2626,16 @@ window.__ModuleLoader__.load({
 
         const current = row.chapterIndex === activeIndex
           && (row.fragment === '' || row.fragment === fragment)
+        if (current && activeRowAt < 0) activeRowAt = rendered.length
         rendered.push(h('button', {
           key: row.key,
           type: 'button',
           className: `ebr_tocRow${current ? ' ebr_tocRow--active' : ''}${row.level > 0 ? ' ebr_tocRow--sub' : ''}`,
           title: row.title,
           'aria-current': current ? 'location' : undefined,
+          // The caret marks the row being read, so the eye lands on it even
+          // before the list has scrolled: a highlight alone is easy to miss in
+          // a long table of contents.
           'aria-label': hasChildren
             ? `${row.title ?? ''} — ${isCollapsed ? t('tocExpand') : t('tocCollapse')}`
             : row.title,
@@ -2605,11 +2645,26 @@ window.__ModuleLoader__.load({
             if (row.usable) onSelect(row.chapterIndex, row.fragment)
           },
         },
-          hasChildren ? h('span', { className: 'ebr_tocCaret', 'aria-hidden': true }, isCollapsed ? '▸' : '▾') : null,
+          h('span', { className: 'ebr_tocCaret', 'aria-hidden': true },
+            current ? '▸' : (hasChildren ? (isCollapsed ? '▸' : '▾') : '')),
           h('span', null, row.title ?? t('chapter').replace('{n}', String(row.chapterIndex + 1)))))
       }
 
-      return h('nav', { className: 'ebr_toc', 'aria-label': t('toc') }, rendered)
+      // Bring the current chapter into view whenever the contents open or the
+      // reader moves to another chapter. Without this a book with hundreds of
+      // chapters opened at the top of the list and the active row was invisible.
+      React.useEffect(() => {
+        const nav = navRef.current
+        if (nav === null) return
+        const active = nav.querySelector('.ebr_tocRow--active')
+        if (active === null) return
+        // Centre it rather than merely revealing it: the surrounding titles are
+        // what tell the reader where they are in the book.
+        const target = active.offsetTop - (nav.clientHeight - active.offsetHeight) / 2
+        nav.scrollTop = Math.max(0, target)
+      }, [activeRowAt, activeIndex, fragment])
+
+      return h('nav', { className: 'ebr_toc', 'aria-label': t('toc'), ref: navRef }, rendered)
     }
 
     /**
@@ -2704,6 +2759,46 @@ window.__ModuleLoader__.load({
       }
 
       return h('div', { className, ref: host })
+    }
+
+    /**
+     * Chapter footer with previous/next navigation.
+     *
+     * Reaching the end of a chapter is exactly where a reader decides to stop
+     * or continue, so the choice belongs at the end of the text rather than only
+     * in the toolbar at the top. The buttons state what they lead to, and a book
+     * edge is announced instead of offering a dead button.
+     */
+    function ChapterNav(props) {
+      const { index, chapters, onGo, t } = props
+      const prev = index > 0 ? chapters[index - 1] : undefined
+      const next = index < chapters.length - 1 ? chapters[index + 1] : undefined
+      const titleOf = (chapter, fallback) => {
+        const title = typeof chapter?.title === 'string' && chapter.title.trim() !== ''
+          ? chapter.title.trim()
+          : undefined
+        return title !== undefined && title.length > 26 ? `${title.slice(0, 26)}…` : (title ?? fallback)
+      }
+
+      return h('nav', { className: 'ebr_chapNav', 'aria-label': t('chapterNav') },
+        prev !== undefined
+          ? h('button', {
+              type: 'button', className: 'ebr_chapBtn ebr_chapBtn--prev',
+              title: prev.title ?? t('prev'),
+              onClick: () => onGo(index - 1),
+            },
+              h('span', { className: 'ebr_chapBtnDir' }, t('prevChapterShort')),
+              h('span', { className: 'ebr_chapBtnTitle' }, titleOf(prev, t('chapter').replace('{n}', String(index)))))
+          : h('span', { className: 'ebr_chapEdge' }, t('startOfBook')),
+        next !== undefined
+          ? h('button', {
+              type: 'button', className: 'ebr_chapBtn ebr_chapBtn--next',
+              title: next.title ?? t('next'),
+              onClick: () => onGo(index + 1),
+            },
+              h('span', { className: 'ebr_chapBtnDir' }, t('nextChapterShort')),
+              h('span', { className: 'ebr_chapBtnTitle' }, titleOf(next, t('chapter').replace('{n}', String(index + 2)))))
+          : h('span', { className: 'ebr_chapEdge' }, t('endOfBook')))
     }
 
     /** The whole reading surface for one file. */
@@ -3156,6 +3251,16 @@ window.__ModuleLoader__.load({
                   assetOf,
                   t,
                   className: 'ebr_read',
+                }),
+            // Previous/next sit at the end of the prose: that is where the
+            // reader is when they finish a chapter.
+            chapter === undefined
+              ? null
+              : h(ChapterNav, {
+                  index,
+                  chapters,
+                  onGo: (target) => { setFragment(''); setPendingFraction(0); go(target) },
+                  t,
                 }))))
       }
 
