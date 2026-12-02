@@ -7,6 +7,7 @@
   "shelf": "My shelf",
   "shelfHint": "Books and reading positions are saved locally and follow you into every conversation",
   "addToShelf": "Add to shelf",
+  "addBooks": "Add books…",
   "addPathPrompt": "Book path (workspace-relative or absolute)",
   "removeFromShelf": "Remove from shelf",
   "shelfEmpty": "Your shelf is empty. Type a path above to add a book, or open one found in the workspace.",

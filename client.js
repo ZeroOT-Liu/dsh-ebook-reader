@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
     const FILE_ROUTE = '/api/dsh-ebook-reader/file'
     const LIST_ROUTE = '/api/dsh-ebook-reader/list'
     const SHELF_ROUTE = '/api/dsh-ebook-reader/shelf'
+    const PICK_ROUTE = '/api/dsh-ebook-reader/pick'
 
     /**
      * Suffixes this type CLAIMS, with the label the UI shows.
@@ -146,6 +147,7 @@ window.__ModuleLoader__.load({
       'shelf': '我的书架',
       'shelfHint': '添加的书和阅读进度会保存在本机，任何对话都能接着读',
       'addToShelf': '加入书架',
+      'addBooks': '添加书籍…',
       'addPathPrompt': '输入书籍路径（工作区相对路径或绝对路径）',
       'removeFromShelf': '从书架移除',
       'shelfEmpty': '书架还是空的。输入路径添加一本书，或在工作区里找到书后点开。',
@@ -236,6 +238,7 @@ window.__ModuleLoader__.load({
       'shelf': 'My shelf',
       'shelfHint': 'Books and reading positions are saved locally and follow you into every conversation',
       'addToShelf': 'Add to shelf',
+      'addBooks': 'Add books…',
       'addPathPrompt': 'Book path (workspace-relative or absolute)',
       'removeFromShelf': 'Remove from shelf',
       'shelfEmpty': 'Your shelf is empty. Type a path above to add a book, or open one found in the workspace.',
@@ -421,6 +424,11 @@ window.__ModuleLoader__.load({
 /* ------------------------------------------------------------------ library */
 .ebr_lib { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; overflow-y: auto; }
 .ebr_hint { padding: 0 10px; font-size: 11px; color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); }
+.ebr_addBtn { display: block; width: calc(100% - 16px); margin: 4px 8px 6px; padding: 7px 10px;
+  border: 1px solid var(--dsh-alias-link, #4d6bfe); border-radius: 7px; cursor: pointer;
+  background: var(--dsh-alias-link, #4d6bfe); color: #fff; font: inherit; font-size: 12px; font-weight: 600; }
+.ebr_addBtn:hover:not(:disabled) { filter: brightness(1.08); }
+.ebr_addBtn:disabled { opacity: .6; cursor: default; }
 .ebr_shelfRow { display: flex; align-items: center; gap: 4px; }
 .ebr_shelfRow .ebr_libRow { flex: 1 1 auto; min-width: 0; }
 .ebr_libRow { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
@@ -839,6 +847,26 @@ window.__ModuleLoader__.load({
     }
 
     /* ---------------------------------------------------- shared shelf API */
+
+    /** Ask the host to open its native file chooser; returns chosen paths. */
+    async function pickBooks(signal) {
+      const response = await fetch(PICK_ROUTE, {
+        credentials: 'same-origin',
+        signal,
+        headers: { accept: 'application/json' },
+      })
+      if (!response.ok) {
+        let error = `HTTP ${response.status}`
+        try {
+          const payload = await response.json()
+          if (typeof payload?.error === 'string') error = payload.error
+        } catch { /* keep the status line */ }
+        throw new Error(error)
+      }
+      const payload = await response.json()
+      if (payload?.ok !== true) throw new Error(payload?.error ?? 'pick failed')
+      return Array.isArray(payload.paths) ? payload.paths.filter((p) => typeof p === 'string') : []
+    }
 
     /** Load the shared shelf (books + progress) from the host. */
     async function fetchShelf(signal) {
@@ -3206,6 +3234,7 @@ window.__ModuleLoader__.load({
       const [filter, setFilter] = React.useState('')
       const [sort, setSort] = React.useState('recent')
       const [showRemove, setShowRemove] = React.useState(false)
+      const [picking, setPicking] = React.useState(false)
 
       // Fetch the shared shelf on mount. This is the same document in every
       // conversation and every workspace, so a book added here is visible
@@ -3258,7 +3287,7 @@ window.__ModuleLoader__.load({
         .filter((entry) => needle === '' || entry.name.toLowerCase().includes(needle))
         .slice(0, 12)
 
-      const add = (path) => {
+      const add = (path, shouldOpen = true) => {
         const key = String(path).trim()
         if (key === '') return
         addToShelf(key)
@@ -3268,7 +3297,23 @@ window.__ModuleLoader__.load({
         }))
         setTyped('')
         // Opening immediately makes the shelf feel like a real bookshelf.
-        open(key)
+        if (shouldOpen) open(key)
+      }
+
+      // The primary way to add a book: open the OS file chooser on the host,
+      // then put every chosen file on the shelf. No typing needed.
+      const pick = async () => {
+        if (picking) return
+        setPicking(true)
+        setError(null)
+        try {
+          const paths = await pickBooks()
+          for (const path of paths) add(path, paths.length === 1)
+        } catch (cause) {
+          setError(cause?.message ?? String(cause))
+        } finally {
+          setPicking(false)
+        }
       }
 
       return h('div', { className: 'ebr' },
@@ -3276,6 +3321,14 @@ window.__ModuleLoader__.load({
           h('span', { className: 'ebr_title' }, h(BookIcon, { size: 14 }), ' ', t('shelf'))),
         h('div', { className: 'ebr_hint' }, t('shelfHint')),
         h('div', { className: 'ebr_lib' },
+          h('button', {
+            type: 'button', className: 'ebr_addBtn',
+            disabled: picking,
+            title: t('addBooks'), 'aria-label': t('addBooks'),
+            onClick: () => void pick(),
+          }, picking
+            ? h('span', { className: 'ebr_row' }, h('span', { className: 'ebr_spin' }), ' ', t('addBooks'))
+            : `+ ${t('addBooks')}`),
           h('div', { className: 'ebr_path' },
             h('input', {
               className: 'ebr_input',

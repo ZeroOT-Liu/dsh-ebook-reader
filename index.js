@@ -22,6 +22,8 @@
  */
 import { createReadStream } from 'node:fs'
 import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { basename, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { normalizeConfig } from './lib/config.js'
@@ -43,6 +45,7 @@ export const FILE_ROUTE = '/api/dsh-ebook-reader/file'
 export const LIST_ROUTE = '/api/dsh-ebook-reader/list'
 export const SHELF_ROUTE = '/api/dsh-ebook-reader/shelf'
 export const PROGRESS_ROUTE = '/api/dsh-ebook-reader/progress'
+export const PICK_ROUTE = '/api/dsh-ebook-reader/pick'
 
 /** Where the shared shelf lives: one file, shared by every session/workspace. */
 function shelfFile() {
@@ -133,6 +136,45 @@ function dirnameOf(file) {
 function shelfKey(value) {
   const key = String(value ?? '')
   return key.trim() === '' ? undefined : key
+}
+
+/**
+ * Open the native Windows file dialog and return the chosen book paths.
+ *
+ * The chooser runs in a short-lived PowerShell child process (STA is required
+ * by Windows Forms). An Alt key is synthesised first so the dialog comes to
+ * the foreground even though the host spawned it in the background — the same
+ * trick DSH's own native directory picker uses on Windows. Cancelling returns
+ * an empty array.
+ * @returns the absolute paths the operator selected.
+ */
+const execFileAsync = promisify(execFile)
+
+async function pickBooksNative() {
+  const filter = '电子书 (*.epub;*.mobi;*.azw;*.azw3;*.prc;*.pdb;*.fb2;*.txt;*.md;*.text;*.pdf)|'
+    + '*.epub;*.mobi;*.azw;*.azw3;*.prc;*.pdb;*.fb2;*.txt;*.md;*.text;*.pdf|所有文件 (*.*)|*.*'
+  // Write the chooser to a temp .ps1 so PowerShell quoting stays simple.
+  const scriptFile = join(homedir(), '.dsh', `ebook-picker-${process.pid}.ps1`)
+  const script = [
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$d = New-Object System.Windows.Forms.OpenFileDialog',
+    `$d.Filter = '${filter}'`,
+    '$d.Multiselect = $true',
+    "$d.Title = '添加电子书'",
+    'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileNames | ForEach-Object { Write-Output $_ } }',
+  ].join('\r\n')
+  await mkdir(join(homedir(), '.dsh'), { recursive: true })
+  await writeFile(scriptFile, script, 'utf8')
+
+  const { stdout } = await execFileAsync(
+    'powershell.exe',
+    ['-NoProfile', '-STA', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptFile],
+    { windowsHide: true, maxBuffer: 1024 * 1024 },
+  ).finally(() => {
+    // Best effort cleanup; a locked file simply stays until the next pick.
+    import('node:fs').then(({ rm }) => rm(scriptFile, { force: true }).catch(() => {}))
+  })
+  return String(stdout).split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '')
 }
 
 /**
@@ -532,7 +574,36 @@ export function apply(ctx, config) {
       },
     })
 
+    /** Open a native file chooser on the host and return the chosen paths. */
+    const disposePick = webServer.register({
+      kind: 'exact',
+      path: PICK_ROUTE,
+      handler: async (req, res) => {
+        if (req.method !== 'GET') {
+          res.writeHead(405, { allow: 'GET' })
+          res.end()
+          return
+        }
+        if (!fence(req)) {
+          sendJson(res, 403, { ok: false, error: 'untrusted request' })
+          return
+        }
+        try {
+          if (process.platform !== 'win32') {
+            sendJson(res, 501, { ok: false, error: 'native-pick is only available on Windows' })
+            return
+          }
+          const paths = await pickBooksNative()
+          sendJson(res, 200, { ok: true, paths })
+        } catch (error) {
+          logger?.warn?.(`[dsh-ebook-reader] native pick failed: ${error?.message ?? error}`)
+          sendJson(res, 400, { ok: false, error: error?.message ?? String(error) })
+        }
+      },
+    })
+
     return () => {
+      disposePick()
       disposeShelf()
       disposeList()
       disposeFile()

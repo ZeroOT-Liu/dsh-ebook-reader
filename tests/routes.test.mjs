@@ -433,6 +433,18 @@ await check('rejects an untrusted shelf request', async () => {
   ctx.disposeAll()
 })
 
+await check('registers the native pick route with a trust fence', async () => {
+  const ctx = fakeContext()
+  apply(ctx, {})
+  assert.ok(ctx.webServer.routes.has('exact:/api/dsh-ebook-reader/pick'), 'pick route missing')
+  const handler = ctx.webServer.routes.get('exact:/api/dsh-ebook-reader/pick').handler
+  const untrusted = await call(handler, { method: 'GET', url: '/api/dsh-ebook-reader/pick', headers: { host: '10.0.0.5:11333' } })
+  assert.equal(untrusted.status, 403)
+  const wrongMethod = await call(handler, fakeRequest({ url: '/api/dsh-ebook-reader/pick', method: 'POST' }))
+  assert.equal(wrongMethod.status, 405)
+  ctx.disposeAll()
+})
+
 // Clean up the temp shelf.
 rmSync(testShelfDir, { recursive: true, force: true })
 
