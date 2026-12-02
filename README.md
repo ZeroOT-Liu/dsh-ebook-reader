@@ -1,6 +1,47 @@
 # 电子书阅读器
 
-在 DSH 右侧栏里直接打开一本电子书。
+在 DSH 右侧栏里直接打开一本电子书，带章节目录、字号、行距、背景配色、进度记忆、搜索和书签。
+
+## 安装
+
+你需要 DeepSeek Harness 0.2.x 或更新版本。插件是一个 DSH bundle，安装后会出现在右侧栏目录页。
+
+### 方式一：一行命令（推荐）
+
+在本机终端执行：
+
+```bash
+dsh plugin --profile desktop add github:ZeroOT-Liu/dsh-ebook-reader
+```
+
+如果你用的不是 desktop 配置，把 `desktop` 换成你的配置名；也可以用 `DSH_PROFILE` 环境变量：
+
+```bash
+dsh plugin --profile "$DSH_PROFILE" add github:ZeroOT-Liu/dsh-ebook-reader
+```
+
+安装完成后**重启 DSH**，让 Host 端路由和 Client 端模块重新加载。
+
+### 方式二：从 GitHub 仓库安装
+
+```bash
+git clone https://github.com/ZeroOT-Liu/dsh-ebook-reader.git
+dsh plugin --profile desktop add /绝对路径/dsh-ebook-reader
+```
+
+同样，装完重启 DSH。
+
+### 方式三：在 DSH 界面里安装
+
+打开 **设置 → 插件 → 添加插件**，选择本地 `dsh-ebook-reader` 目录。这种方式需要你先在本地克隆仓库。
+
+### 验证安装
+
+1. 重启后打开 DSH 右侧栏，目录页应出现「电子书」卡片。
+2. 打开 **设置 → 插件**，应能看到「电子书阅读器」及其图标、说明。
+3. 把一本 `.epub`/`.txt` 等电子书拖进工作区，点击对话里的文件链接；阅读器会在右侧栏接管并打开。
+
+如果看不到卡片，请确认插件所在配置正是当前运行的配置，并检查 DSH 日志里有没有 `dsh-ebook-reader` 的报错。
 
 ## 怎么用
 
@@ -15,8 +56,8 @@
 | 格式 | 引擎 | 说明 |
 |---|---|---|
 | `.epub` | 自带的 ZIP + XHTML 解析 | 完整目录（EPUB 3 nav / EPUB 2 NCX）、章节、插图 |
-| `.mobi` `.azw` `.prc` | PalmDOC 容器 | 按 `<mbp:pagebreak>` 与标题切章；HUFF/CDIC 压缩的书会明确提示 |
-| `.azw3` | PalmDOC + HUFF/CDIC | HUFF/CDIC 压缩的 Kindle 书也能直接读 |
+| `.mobi` `.azw` `.prc` | PalmDOC 容器 | 按 `<mbp:pagebreak>` 与标题切章；HUFF/CDIC 压缩的书也能读 |
+| `.azw3` | PalmDOC + HUFF/CDIC | Kindle 的 HUFF/CDIC 压缩书可直接读 |
 | `.fb2` | XML | 按 `<section>` 切章，标题取自 `<title>` |
 | `.txt` `.text` | 文本 | 按「第 N 章」「Chapter N」「一、」等标题切章，单换行分段 |
 | `.md` | 文本 | 按 `#` 标题切章（仅从书架或路径框打开） |
@@ -73,6 +114,17 @@ EPUB 章节按需解压（只缓存最近 10 章），几百章的大书不会�
 ## 已知限制
 
 - **DRM 书读不了**：Kindle 的加密内容会明确报错，而不是显示乱码。
-- **HUFF/CDIC 压缩的 AZW 读不了**：需要 256 项 Huffman 表和 64 KiB 词典，收益只有一种旧格式。转成 EPUB 即可。
-- **PDF 只是转交**：右侧栏不重排 PDF，字号和配色由浏览器控制。
 - **超大书**：单本超过 128 MiB 会被拒绝，而不是截断。
+- **PDF 只是转交**：右侧栏不重排 PDF，字号和配色由浏览器控制。
+
+## 开发与测试
+
+仓库自带纯 Node 测试，不需要浏览器：
+
+```bash
+node tests/run.mjs
+```
+
+它会先生成 EPUB/TXT/MOBI/HUFF 测试样本，再依次跑注册、解析器、清洗和路由测试。
+
+实现说明见 [docs/DETAIL.md](docs/DETAIL.md)，HUFF/CDIC 解压的算法笔记见 [docs/HUFF-CDIC-NOTES.md](docs/HUFF-CDIC-NOTES.md)。
