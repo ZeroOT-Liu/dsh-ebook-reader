@@ -151,8 +151,11 @@ function shelfKey(value) {
 const execFileAsync = promisify(execFile)
 
 async function pickBooksNative() {
-  const filter = '电子书 (*.epub;*.mobi;*.azw;*.azw3;*.prc;*.pdb;*.fb2;*.txt;*.md;*.text;*.pdf)|'
-    + '*.epub;*.mobi;*.azw;*.azw3;*.prc;*.pdb;*.fb2;*.txt;*.md;*.text;*.pdf|所有文件 (*.*)|*.*'
+  // Keep the script ASCII-only: Windows PowerShell 5.1 reads a BOM-less UTF-8
+  // .ps1 as ANSI, so any non-ASCII character (filter/title text) is mangled and
+  // breaks string quoting. Use English labels here; the UI stays localized.
+  const filter = 'Ebooks (*.epub;*.mobi;*.azw;*.azw3;*.prc;*.pdb;*.fb2;*.txt;*.md;*.text;*.pdf)|'
+    + '*.epub;*.mobi;*.azw;*.azw3;*.prc;*.pdb;*.fb2;*.txt;*.md;*.text;*.pdf|All files (*.*)|*.*'
   // Write the chooser to a temp .ps1 so PowerShell quoting stays simple.
   const scriptFile = join(homedir(), '.dsh', `ebook-picker-${process.pid}.ps1`)
   const script = [
@@ -160,11 +163,12 @@ async function pickBooksNative() {
     '$d = New-Object System.Windows.Forms.OpenFileDialog',
     `$d.Filter = '${filter}'`,
     '$d.Multiselect = $true',
-    "$d.Title = '添加电子书'",
+    "$d.Title = 'Add ebooks'",
     'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $d.FileNames | ForEach-Object { Write-Output $_ } }',
   ].join('\r\n')
   await mkdir(join(homedir(), '.dsh'), { recursive: true })
-  await writeFile(scriptFile, script, 'utf8')
+  // A UTF-8 BOM is harmless for ASCII content and protects any future labels.
+  await writeFile(scriptFile, `\uFEFF${script}`, 'utf8')
 
   const { stdout } = await execFileAsync(
     'powershell.exe',
