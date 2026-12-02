@@ -21,7 +21,7 @@
  * @module dsh-ebook-reader
  */
 import { createReadStream } from 'node:fs'
-import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { homedir } from 'node:os'
@@ -170,9 +170,13 @@ async function pickBooksNative() {
     'powershell.exe',
     ['-NoProfile', '-STA', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', scriptFile],
     { windowsHide: true, maxBuffer: 1024 * 1024 },
-  ).finally(() => {
+  ).finally(async () => {
     // Best effort cleanup; a locked file simply stays until the next pick.
-    import('node:fs').then(({ rm }) => rm(scriptFile, { force: true }).catch(() => {}))
+    try {
+      await rm(scriptFile, { force: true })
+    } catch {
+      // Ignore: a leftover temp script does not affect reading.
+    }
   })
   return String(stdout).split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== '')
 }
