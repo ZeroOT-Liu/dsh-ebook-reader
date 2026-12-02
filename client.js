@@ -3015,10 +3015,20 @@ window.__ModuleLoader__.load({
        * At the top/bottom of a chapter it stays put rather than chaining into
        * the next one; use Left/Right or the on-screen buttons for that.
        */
-      const scrollByScreen = React.useCallback((direction) => {
+      /**
+       * Scroll inside the chapter.
+       *
+       * `unit` is 'step' for arrow keys (about one wheel notch, so holding the
+       * key repeats smoothly) and 'screen' for PageUp/PageDown (a deliberate
+       * whole-screen jump). Keeping arrows small is what makes keyboard scrolling
+       * feel like the wheel instead of a series of page flips.
+       */
+      const scrollBy = React.useCallback((direction, unit = 'step') => {
         const page = pageRef.current
         if (page === null) return
-        const step = Math.max(120, page.clientHeight - 48)
+        const step = unit === 'screen'
+          ? Math.max(120, page.clientHeight - 48)
+          : 100
         const max = page.scrollHeight - page.clientHeight
         page.scrollTop = clamp(page.scrollTop + direction * step, 0, Math.max(0, max))
       }, [])
@@ -3301,16 +3311,21 @@ window.__ModuleLoader__.load({
         if (showLibrary || showSettings || showSearch || showBookmarks || state.status !== 'ready') return
         const typing = event?.target?.tagName === 'INPUT' || event?.target?.tagName === 'TEXTAREA'
         if (typing) return
-        // Up / Down (and PageUp / PageDown) scroll one screen inside the
-        // chapter; Left / Right change chapter. This matches the on-screen
-        // arrows and the numeric keypad, and keeps a stray scroll from
-        // silently moving several chapters at once.
-        if (event?.key === 'ArrowUp' || event?.key === 'PageUp') {
+        // Up / Down scroll a small step (one wheel notch) so holding the key
+        // glides like the wheel; PageUp / PageDown jump a whole screen on
+        // purpose; Left / Right change chapter.
+        if (event?.key === 'ArrowUp') {
           event.preventDefault?.()
-          scrollByScreen(-1)
-        } else if (event?.key === 'ArrowDown' || event?.key === 'PageDown') {
+          scrollBy(-1, 'step')
+        } else if (event?.key === 'ArrowDown') {
           event.preventDefault?.()
-          scrollByScreen(1)
+          scrollBy(1, 'step')
+        } else if (event?.key === 'PageUp') {
+          event.preventDefault?.()
+          scrollBy(-1, 'screen')
+        } else if (event?.key === 'PageDown') {
+          event.preventDefault?.()
+          scrollBy(1, 'screen')
         } else if (event?.key === 'ArrowLeft') {
           event.preventDefault?.()
           turnPage(-1)
@@ -3319,7 +3334,7 @@ window.__ModuleLoader__.load({
           turnPage(1)
         } else if (event?.key === ' ' && !isPdf) {
           event.preventDefault?.()
-          scrollByScreen(event.shiftKey ? -1 : 1)
+          scrollBy(event.shiftKey ? -1 : 1, 'step')
         }
       }
 
