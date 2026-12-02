@@ -272,7 +272,12 @@ window.__ModuleLoader__.load({
      * they are the user's chosen page colour, not the application chrome.
      */
     const css = `
+/* Hidden overflow + contained overscroll on the root keep wheel momentum from
+   chaining into DSH's own sidebar once the reader hits its top or bottom edge.
+   Without it, one extra notch scrolled the whole panel and the book appeared to
+   jump — the "cannot scroll back" feeling. */
 .ebr { display: flex; flex-direction: column; height: 100%; min-height: 0; position: relative;
+  overflow: hidden; overscroll-behavior: contain;
   color: var(--dsw-alias-label-primary, inherit);
   font-family: var(--dsw-font-xs-13-font-family, inherit); }
 
@@ -2621,6 +2626,15 @@ window.__ModuleLoader__.load({
       const { chapter, assetOf, t, className } = props
       const host = React.useRef(null)
 
+      // Depend on the chapter CONTENT, not the object identity. The parent
+      // rebuilds `chapter` as a fresh object on every render, so depending on it
+      // tore down and re-created the whole chapter DOM on any unrelated state
+      // change — including each scroll-driven progress update.
+      const chapterId = chapter?.id ?? ''
+      const contentKey = typeof chapter?.text === 'string'
+        ? `t:${chapter.text.length}:${chapter.text.slice(0, 32)}`
+        : `h:${typeof chapter?.html === 'string' ? `${chapter.html.length}:${chapter.html.slice(0, 32)}` : ''}`
+
       React.useEffect(() => {
         const mount = host.current
         if (mount === null) return undefined
@@ -2681,7 +2695,7 @@ window.__ModuleLoader__.load({
           cancelled = true
           for (const url of created) URL.revokeObjectURL(url)
         }
-      }, [chapter, assetOf])
+      }, [chapterId, contentKey])
 
       if (chapter.empty !== undefined) {
         return h('div', { className: 'ebr_notice' },
@@ -2830,7 +2844,7 @@ window.__ModuleLoader__.load({
           setLoaded({ html: chapter.html, text: chapter.text })
         }
         return () => { active = false }
-      }, [book, index, chapter])
+      }, [book, index])
 
       /**
        * Resolve a chapter's `src` to an asset.
@@ -2917,11 +2931,20 @@ window.__ModuleLoader__.load({
         const page = pageRef.current
         if (page === null || state.status !== 'ready') return undefined
         let lastWritten = -1
+        // Only push state when the visible percentage actually changes. A
+        // `setFraction` on every scroll event re-rendered the parent, which
+        // rebuilt the whole chapter DOM (thousands of <p> for a novel) and made
+        // wheel scrolling lurch and overshoot.
+        let lastPercent = -1
         const onScroll = () => {
           if (restoringScroll.current) return
           const range = page.scrollHeight - page.clientHeight
           const next = range > 0 ? clamp(page.scrollTop / range, 0, 1) : 0
-          setFraction(next)
+          const percent = Math.round(next * 100)
+          if (percent !== lastPercent) {
+            lastPercent = percent
+            setFraction(next)
+          }
           const rounded = Math.round(next * 100) / 100
           if (rounded !== lastWritten) {
             lastWritten = rounded
@@ -2934,15 +2957,37 @@ window.__ModuleLoader__.load({
         // line-mode or page-mode deltas; left alone, one notch jumps a whole
         // screen and the reader feels uncontrollable in a narrow sidebar.
         // Cancel the native scroll and apply a bounded pixel step ourselves.
+        // Own the wheel entirely.
+        //
+        // `overscroll-behavior: contain` is not enough here: when the reader sits
+        // at its top or bottom edge, Chromium still lets the wheel drive DSH's
+        // outer sidebar, so the whole panel slides while the book stays put —
+        // which reads as "scrolls too fast / cannot get back". Cancelling every
+        // wheel over the page and applying the delta ourselves keeps the gesture
+        // inside the book. Modifier keys are left alone so ctrl+wheel zoom and
+        // shift+wheel horizontal scrolling keep working.
         const onWheel = (event) => {
-          if (restoringScroll.current) return
+          if (event.ctrlKey || event.metaKey || event.shiftKey) return
           let delta = event.deltaY
-          if (event.deltaMode === 1) delta *= 18       // lines -> px
-          else if (event.deltaMode === 2) delta *= page.clientHeight // pages -> px
+          if (event.deltaMode === 1) delta *= 18                      // lines -> px
+          else if (event.deltaMode === 2) delta *= page.clientHeight  // pages -> px
+          if (!Number.isFinite(delta) || delta === 0) return
+
+          const max = page.scrollHeight - page.clientHeight
+          const atTop = page.scrollTop <= 0
+          const atBottom = page.scrollTop >= max - 1
+
+          // Clamp one notch so a hyper-sensitive wheel cannot jump a screen.
           const step = clamp(delta, -120, 120)
-          if (step === delta) return                    // normal wheel: let the browser handle it
+          // Both are needed: preventDefault stops the browser's own scroll for
+          // this target, stopPropagation keeps the event from reaching DSH's
+          // sidebar, whose wheel handling would otherwise move the whole panel
+          // once this reader is at its edge.
           event.preventDefault()
-          page.scrollTop += step
+          event.stopPropagation()
+          // Stay put at the edges instead of chaining out to the sidebar.
+          if ((atTop && step < 0) || (atBottom && step > 0)) return
+          page.scrollTop = clamp(page.scrollTop + step, 0, Math.max(0, max))
         }
         page.addEventListener('wheel', onWheel, { passive: false })
         return () => {
