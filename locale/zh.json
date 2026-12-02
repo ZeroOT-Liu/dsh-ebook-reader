@@ -1,7 +1,15 @@
 {
   "meta": {
     "title": "电子书阅读器",
-    "description": "在右侧栏直接阅读 EPUB、MOBI、AZW3、FB2 与 TXT 电子书，支持章节目录跳转、字号行距调节和多套背景配色。",
+    "description": "在右侧栏直接阅读 EPUB、MOBI、AZW3、FB2 与 TXT 电子书，支持章节目录跳转、字号行距调节、多套背景配色和跨对话持久书架。",
     "detail": "docs/DETAIL.md"
-  }
+  },
+  "shelf": "我的书架",
+  "shelfHint": "添加的书和阅读进度会保存在本机，任何对话都能接着读",
+  "addToShelf": "加入书架",
+  "addPathPrompt": "输入书籍路径（工作区相对路径或绝对路径）",
+  "removeFromShelf": "从书架移除",
+  "shelfEmpty": "书架还是空的。输入路径添加一本书，或在工作区里找到书后点开。",
+  "savedHere": "已加入书架",
+  "workspaceBooks": "当前工作区的书"
 }

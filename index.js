@@ -21,8 +21,9 @@
  * @module dsh-ebook-reader
  */
 import { createReadStream } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
-import { extname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
+import { mkdir, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, extname, isAbsolute, join, normalize, resolve, sep } from 'node:path'
 import { normalizeConfig } from './lib/config.js'
 import { isTrustedCaller } from './lib/trust.js'
 
@@ -40,6 +41,17 @@ export const inject = ['webServer', 'sessions']
 /** Exact paths served to the browser half. */
 export const FILE_ROUTE = '/api/dsh-ebook-reader/file'
 export const LIST_ROUTE = '/api/dsh-ebook-reader/list'
+export const SHELF_ROUTE = '/api/dsh-ebook-reader/shelf'
+export const PROGRESS_ROUTE = '/api/dsh-ebook-reader/progress'
+
+/** Where the shared shelf lives: one file, shared by every session/workspace. */
+function shelfFile() {
+  return process.env.DSH_EBOOK_SHELF_FILE
+    ? resolve(process.env.DSH_EBOOK_SHELF_FILE)
+    : join(homedir(), '.dsh', 'ebook-reader-shelf.json')
+}
+/** Cap on remembered books, so the shelf file cannot grow without bound. */
+const SHELF_LIMIT = 500
 
 /** Suffixes the reader can open. Kept in step with the client's own table. */
 const EBOOK_EXTENSIONS = new Set([
@@ -69,6 +81,58 @@ function sendJson(res, status, payload) {
     'content-length': Buffer.byteLength(body),
   })
   res.end(body)
+}
+
+/* --------------------------------------------------------- shared shelf */
+
+/** An empty shelf document. */
+function emptyShelf() {
+  return { books: {}, progress: {} }
+}
+
+/**
+ * Load the shared shelf from disk, tolerating a missing or damaged file.
+ * A damaged file is renamed aside rather than overwritten in place, so a user
+ * can recover it manually if needed.
+ */
+async function loadShelf() {
+  const file = shelfFile()
+  try {
+    const raw = await readFile(file, 'utf8')
+    const parsed = JSON.parse(raw)
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return {
+        books: parsed.books !== null && typeof parsed.books === 'object' && !Array.isArray(parsed.books) ? parsed.books : {},
+        progress: parsed.progress !== null && typeof parsed.progress === 'object' && !Array.isArray(parsed.progress) ? parsed.progress : {},
+      }
+    }
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      try { await rename(file, `${file}.broken-${Date.now()}`) } catch { /* best effort */ }
+    }
+  }
+  return emptyShelf()
+}
+
+/** Persist the shelf atomically, so a crash cannot leave a half-written file. */
+async function saveShelf(shelf) {
+  const file = shelfFile()
+  await mkdir(dirnameOf(file), { recursive: true })
+  const temp = `${file}.tmp-${process.pid}`
+  await writeFile(temp, JSON.stringify(shelf, null, 2), 'utf8')
+  await rename(temp, file)
+}
+
+/** Directory holding the shelf file. */
+function dirnameOf(file) {
+  const slash = Math.max(file.lastIndexOf('/'), file.lastIndexOf('\\'))
+  return slash === -1 ? '.' : file.slice(0, slash)
+}
+
+/** Normalise a shelf key from a request, rejecting empty values. */
+function shelfKey(value) {
+  const key = String(value ?? '')
+  return key.trim() === '' ? undefined : key
 }
 
 /**
@@ -368,7 +432,108 @@ export function apply(ctx, config) {
       },
     })
 
+    /**
+     * Shared shelf: the same book list and reading positions in every session.
+     * GET returns the whole shelf; POST applies a small batch of operations
+     * (`add`, `remove`, `progress`) so a page can sync in one round trip.
+     */
+    const disposeShelf = webServer.register({
+      kind: 'exact',
+      path: SHELF_ROUTE,
+      handler: async (req, res) => {
+        if (req.method !== 'GET' && req.method !== 'POST') {
+          res.writeHead(405, { allow: 'GET, POST' })
+          res.end()
+          return
+        }
+        if (!fence(req)) {
+          sendJson(res, 403, { ok: false, error: 'untrusted request' })
+          return
+        }
+        try {
+          if (req.method === 'GET') {
+            const shelf = await loadShelf()
+            sendJson(res, 200, { ok: true, ...shelf })
+            return
+          }
+          // POST: read the JSON body with a bounded size.
+          const chunks = []
+          let size = 0
+          for await (const chunk of req) {
+            size += chunk.length
+            if (size > 1024 * 1024) {
+              sendJson(res, 413, { ok: false, error: 'body-too-large' })
+              return
+            }
+            chunks.push(chunk)
+          }
+          let payload
+          try {
+            payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          } catch {
+            sendJson(res, 400, { ok: false, error: 'invalid-json' })
+            return
+          }
+          const ops = Array.isArray(payload?.ops) ? payload.ops : []
+          const shelf = await loadShelf()
+          for (const op of ops) {
+            if (op?.type === 'add') {
+              const path = shelfKey(op.path)
+              if (path === undefined) continue
+              shelf.books[path] = {
+                path,
+                name: basename(path.replace(/\\/g, '/')) || path,
+                addedAt: Number(op.addedAt) || Date.now(),
+              }
+            } else if (op?.type === 'remove') {
+              const path = shelfKey(op.path)
+              if (path === undefined) continue
+              delete shelf.books[path]
+              delete shelf.progress[path]
+            } else if (op?.type === 'progress') {
+              const path = shelfKey(op.path)
+              if (path === undefined) continue
+              const chapter = Number(op.chapter)
+              const fraction = Number(op.fraction)
+              if (!Number.isInteger(chapter) || chapter < 0 || !Number.isFinite(fraction)) continue
+              shelf.progress[path] = {
+                chapter,
+                fraction: Math.min(1, Math.max(0, fraction)),
+                updatedAt: Number(op.updatedAt) || Date.now(),
+              }
+              // Reading a book also puts it on the shelf, even if it was
+              // opened from a chat link or a path the user never added.
+              if (shelf.books[path] === undefined) {
+                shelf.books[path] = {
+                  path,
+                  name: basename(path.replace(/\\/g, '/')) || path,
+                  addedAt: Date.now(),
+                }
+              }
+            }
+          }
+          // Bound the shelf by evicting the least recently added books.
+          const keys = Object.keys(shelf.books)
+          if (keys.length > SHELF_LIMIT) {
+            keys
+              .sort((a, b) => (shelf.books[a].addedAt ?? 0) - (shelf.books[b].addedAt ?? 0))
+              .slice(0, keys.length - SHELF_LIMIT)
+              .forEach((key) => {
+                delete shelf.books[key]
+                delete shelf.progress[key]
+              })
+          }
+          await saveShelf(shelf)
+          sendJson(res, 200, { ok: true, ...shelf })
+        } catch (error) {
+          logger?.warn?.(`[dsh-ebook-reader] shelf failed: ${error?.message ?? error}`)
+          sendJson(res, 400, { ok: false, error: error?.message ?? String(error) })
+        }
+      },
+    })
+
     return () => {
+      disposeShelf()
       disposeList()
       disposeFile()
     }

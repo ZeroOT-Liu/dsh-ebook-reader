@@ -2,7 +2,7 @@
   "name": "dsh-ebook-reader",
   "version": "1.0.0",
   "private": true,
-  "description": "在右侧栏阅读电子书：EPUB / MOBI / AZW3 / FB2 / TXT，带目录、字号、行距与背景主题",
+  "description": "在右侧栏阅读电子书：EPUB / MOBI / AZW3 / FB2 / TXT，带跨对话持久书架、进度续读、目录、字号、行距与背景主题",
   "type": "module",
   "license": "MIT",
   "exports": {
@@ -24,7 +24,7 @@
   ],
   "meta": {
     "title": "电子书阅读器",
-    "description": "在右侧栏直接阅读 EPUB、MOBI、AZW3、FB2 与 TXT 电子书，支持章节目录跳转、字号行距调节和多套背景配色。",
+    "description": "在右侧栏直接阅读 EPUB、MOBI、AZW3、FB2 与 TXT 电子书，支持跨对话持久书架与进度续读、章节目录跳转、字号行距调节和多套背景配色。",
     "detail": "docs/DETAIL.md"
   },
   "dsh": {

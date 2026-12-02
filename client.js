@@ -37,6 +37,7 @@ window.__ModuleLoader__.load({
 
     const FILE_ROUTE = '/api/dsh-ebook-reader/file'
     const LIST_ROUTE = '/api/dsh-ebook-reader/list'
+    const SHELF_ROUTE = '/api/dsh-ebook-reader/shelf'
 
     /**
      * Suffixes this type CLAIMS, with the label the UI shows.
@@ -142,6 +143,14 @@ window.__ModuleLoader__.load({
       'pathPrompt': '输入电子书路径',
       'pathPromptHint': '相对于工作区，或填绝对路径',
       'go': '打开',
+      'shelf': '我的书架',
+      'shelfHint': '添加的书和阅读进度会保存在本机，任何对话都能接着读',
+      'addToShelf': '加入书架',
+      'addPathPrompt': '输入书籍路径（工作区相对路径或绝对路径）',
+      'removeFromShelf': '从书架移除',
+      'shelfEmpty': '书架还是空的。输入路径添加一本书，或在工作区里找到书后点开。',
+      'savedHere': '已加入书架',
+      'workspaceBooks': '当前工作区的书',
       'drm': '这本书有 DRM 保护，无法读取',
       'pdfNote': 'PDF 使用浏览器内置查看器，字号与配色由浏览器控制',
       'closeSettings': '关闭设置',
@@ -224,6 +233,14 @@ window.__ModuleLoader__.load({
       'pathPrompt': 'Path to an ebook',
       'pathPromptHint': 'Relative to the workspace, or an absolute path',
       'go': 'Open',
+      'shelf': 'My shelf',
+      'shelfHint': 'Books and reading positions are saved locally and follow you into every conversation',
+      'addToShelf': 'Add to shelf',
+      'addPathPrompt': 'Book path (workspace-relative or absolute)',
+      'removeFromShelf': 'Remove from shelf',
+      'shelfEmpty': 'Your shelf is empty. Type a path above to add a book, or open one found in the workspace.',
+      'savedHere': 'On shelf',
+      'workspaceBooks': 'Books in this workspace',
       'drm': 'This book is DRM-protected and cannot be read',
       'pdfNote': 'PDF uses the browser viewer; its font and colours are not controlled here',
       'closeSettings': 'Close settings',
@@ -403,6 +420,9 @@ window.__ModuleLoader__.load({
 
 /* ------------------------------------------------------------------ library */
 .ebr_lib { display: flex; flex-direction: column; gap: 2px; padding: 10px 8px; overflow-y: auto; }
+.ebr_hint { padding: 0 10px; font-size: 11px; color: var(--dsw-alias-label-tertiary, rgba(150,150,150,1)); }
+.ebr_shelfRow { display: flex; align-items: center; gap: 4px; }
+.ebr_shelfRow .ebr_libRow { flex: 1 1 auto; min-width: 0; }
 .ebr_libRow { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left;
   border: 0; background: transparent; color: var(--dsw-alias-label-secondary, inherit);
   border-radius: 7px; padding: 6px 8px; cursor: pointer; font: inherit; font-size: 12px; }
@@ -534,6 +554,53 @@ window.__ModuleLoader__.load({
     /** Keep at most this many books' positions in localStorage. */
     const PROGRESS_LIMIT = 200
 
+    /** The shared shelf as last seen from the host, mirrored into localStorage. */
+    let shelfBooks = {}
+    let shelfDirty = new Map()
+    let shelfTimer = null
+
+    /**
+     * Merge a shelf fetched from the host into the local mirror. The host is
+     * authoritative, so its entries win; localStorage keeps working when the
+     * route is unavailable.
+     */
+    function applyShelf(shelf) {
+      if (shelf === undefined) return
+      shelfBooks = shelf.books ?? {}
+      const table = readProgressTable()
+      const incoming = shelf.progress ?? {}
+      for (const [path, entry] of Object.entries(incoming)) {
+        if (entry !== null && typeof entry === 'object') {
+          const local = table[path]
+          // Prefer whichever side was updated more recently.
+          if (local === undefined || (Number(entry.updatedAt) || 0) >= (Number(local.updatedAt) || 0)) {
+            table[path] = entry
+          }
+        }
+      }
+      try {
+        window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(table))
+      } catch {
+        // A blocked store must not break reading.
+      }
+    }
+
+    /** Queue a shelf operation, flushing a small batch shortly afterwards. */
+    function queueShelfOp(op) {
+      shelfDirty.set(`${op.type}:${op.path ?? ''}`, op)
+      if (shelfTimer !== null) return
+      shelfTimer = setTimeout(() => {
+        shelfTimer = null
+        const ops = Array.from(shelfDirty.values())
+        shelfDirty = new Map()
+        void updateShelf(ops).then((shelf) => {
+          applyShelf(shelf)
+        }).catch(() => {
+          // The local mirror still works; a later write will retry.
+        })
+      }, 400)
+    }
+
     /** Read the progress table, tolerating a damaged value. */
     function readProgressTable() {
       try {
@@ -579,9 +646,27 @@ window.__ModuleLoader__.load({
             .forEach((key) => { delete table[key] })
         }
         window.localStorage.setItem(PROGRESS_KEY, JSON.stringify(table))
+        // Mirror the same position to the shared shelf so it survives a new
+        // conversation, a new workspace, or a cleared localStorage.
+        queueShelfOp({ type: 'progress', path: String(path), chapter, fraction: clamp(fraction, 0, 1), updatedAt: Date.now() })
       } catch {
         // Progress is a convenience; a full or blocked store must not break reading.
       }
+    }
+
+    /** Add a book to the shared shelf. */
+    function addToShelf(path) {
+      const key = String(path)
+      const entry = { path: key, name: basenameOf(key) || key, addedAt: Date.now() }
+      shelfBooks[key] = entry
+      queueShelfOp({ type: 'add', path: key, addedAt: entry.addedAt })
+    }
+
+    /** Remove a book and its progress from the shared shelf. */
+    function removeFromShelf(path) {
+      const key = String(path)
+      delete shelfBooks[key]
+      queueShelfOp({ type: 'remove', path: key })
     }
 
     /* ---------------------------------------------------------- bookmarks */
@@ -751,6 +836,42 @@ window.__ModuleLoader__.load({
         throw Object.assign(new Error(code), { limit })
       }
       return new Uint8Array(await response.arrayBuffer())
+    }
+
+    /* ---------------------------------------------------- shared shelf API */
+
+    /** Load the shared shelf (books + progress) from the host. */
+    async function fetchShelf(signal) {
+      const response = await fetch(SHELF_ROUTE, {
+        credentials: 'same-origin',
+        signal,
+        headers: { accept: 'application/json' },
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const payload = await response.json()
+      if (payload?.ok !== true) throw new Error(payload?.error ?? 'shelf failed')
+      return {
+        books: payload.books !== null && typeof payload.books === 'object' && !Array.isArray(payload.books) ? payload.books : {},
+        progress: payload.progress !== null && typeof payload.progress === 'object' && !Array.isArray(payload.progress) ? payload.progress : {},
+      }
+    }
+
+    /** Apply shelf operations; the task body carries the whole updated shelf. */
+    async function updateShelf(ops, signal) {
+      const response = await fetch(SHELF_ROUTE, {
+        method: 'POST',
+        credentials: 'same-origin',
+        signal,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ops }),
+      })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const payload = await response.json()
+      if (payload?.ok !== true) throw new Error(payload?.error ?? 'shelf failed')
+      return {
+        books: payload.books ?? {},
+        progress: payload.progress ?? {},
+      }
     }
 
     /** Scan the workspace for readable books. */
@@ -2564,8 +2685,18 @@ window.__ModuleLoader__.load({
 
         void (async () => {
           try {
+            // Fetch the shared shelf in parallel with the book bytes: a resume
+            // position written in another conversation lives on the host, and
+            // must be mirrored before readProgress below.
+            const shelfPromise = fetchShelf(lifetime.signal).catch(() => undefined)
             const bytes = await fetchBook(sessionId, path, lifetime.signal)
             if (lifetime.signal.aborted) return
+            const shelf = await shelfPromise
+            if (lifetime.signal.aborted) return
+            applyShelf(shelf)
+            // Opening any book puts it on the shared shelf, even from a chat
+            // link or a path typed on the spot.
+            addToShelf(path)
             const book = await parseBook(bytes, path)
             if (lifetime.signal.aborted) return
             if (book.drm === true) {
@@ -3068,34 +3199,48 @@ window.__ModuleLoader__.load({
     /** The page shown when the type is opened without a book. */
     function LibraryPage(props) {
       const { t, sessionId, onOpenResource } = props
-      const [entries, setEntries] = React.useState(null)
+      const [shelf, setShelf] = React.useState(() => ({ books: shelfBooks }))
+      const [workspace, setWorkspace] = React.useState(null)
       const [error, setError] = React.useState(null)
       const [typed, setTyped] = React.useState('')
       const [filter, setFilter] = React.useState('')
       const [sort, setSort] = React.useState('recent')
+      const [showRemove, setShowRemove] = React.useState(false)
 
+      // Fetch the shared shelf on mount. This is the same document in every
+      // conversation and every workspace, so a book added here is visible
+      // everywhere, and the resume position follows the reader.
       React.useEffect(() => {
         const controller = new AbortController()
-        setEntries(null)
-        void fetchLibrary(sessionId, controller.signal).then((found) => {
-          if (!controller.signal.aborted) setEntries(found)
+        void fetchShelf(controller.signal).then((found) => {
+          if (controller.signal.aborted) return
+          applyShelf(found)
+          setShelf(found)
         }, (cause) => {
-          if (!controller.signal.aborted) {
-            setEntries([])
-            setError(cause?.message ?? String(cause))
-          }
+          if (!controller.signal.aborted) setError(cause?.message ?? String(cause))
+        })
+        return () => controller.abort()
+      }, [])
+
+      // The workspace scan is now secondary: it only fills the "add" row.
+      React.useEffect(() => {
+        const controller = new AbortController()
+        void fetchLibrary(sessionId, controller.signal).then((found) => {
+          if (!controller.signal.aborted) setWorkspace(found)
+        }, () => {
+          if (!controller.signal.aborted) setWorkspace([])
         })
         return () => controller.abort()
       }, [sessionId])
 
       const open = (path) => onOpenResource?.(fileAddressFor(sessionId, path))
 
-      // Filter by name, then sort. "Recent" uses the timestamp already stored
-      // with reading progress, so a book the user was just reading floats to
-      // the top without a second persistence mechanism.
       const progress = readProgressTable()
       const needle = filter.trim().toLowerCase()
-      const shown = (entries ?? [])
+
+      // Shared shelf rows, newest-read first.
+      const shelfRows = Object.values(shelf.books ?? {})
+        .filter((entry) => entry !== null && typeof entry === 'object' && typeof entry.path === 'string')
         .filter((entry) => needle === '' || entry.name.toLowerCase().includes(needle))
         .slice()
         .sort((left, right) => {
@@ -3103,29 +3248,51 @@ window.__ModuleLoader__.load({
           const a = progress[left.path]?.updatedAt ?? 0
           const b = progress[right.path]?.updatedAt ?? 0
           if (a !== b) return b - a
-          return left.name.localeCompare(right.name)
+          return (left.addedAt ?? 0) - (right.addedAt ?? 0)
         })
+
+      // Workspace books that are not on the shelf are offered as one-click adds.
+      const onShelf = new Set(Object.keys(shelf.books ?? {}))
+      const addRows = (workspace ?? [])
+        .filter((entry) => !onShelf.has(entry.path))
+        .filter((entry) => needle === '' || entry.name.toLowerCase().includes(needle))
+        .slice(0, 12)
+
+      const add = (path) => {
+        const key = String(path).trim()
+        if (key === '') return
+        addToShelf(key)
+        setShelf((current) => ({
+          books: { ...(current.books ?? {}), [key]: { path: key, name: basenameOf(key) || key, addedAt: Date.now() } },
+          progress: current.progress ?? {},
+        }))
+        setTyped('')
+        // Opening immediately makes the shelf feel like a real bookshelf.
+        open(key)
+      }
 
       return h('div', { className: 'ebr' },
         h('div', { className: 'ebr_head' },
-          h('span', { className: 'ebr_title' }, h(BookIcon, { size: 14 }), ' ', t('library'))),
+          h('span', { className: 'ebr_title' }, h(BookIcon, { size: 14 }), ' ', t('shelf'))),
+        h('div', { className: 'ebr_hint' }, t('shelfHint')),
         h('div', { className: 'ebr_lib' },
           h('div', { className: 'ebr_path' },
             h('input', {
               className: 'ebr_input',
-              placeholder: t('pathPromptHint'),
-              'aria-label': t('pathPrompt'),
+              placeholder: t('addPathPrompt'),
+              'aria-label': t('addToShelf'),
               value: typed,
               onChange: (event) => setTyped(event.target.value),
               onKeyDown: (event) => {
-                if (event.key === 'Enter' && typed.trim() !== '') open(typed.trim())
+                if (event.key === 'Enter' && typed.trim() !== '') add(typed.trim())
               },
             }),
             h('button', {
               type: 'button', className: 'ebr_btn',
               disabled: typed.trim() === '',
-              onClick: () => open(typed.trim()),
-            }, t('go'))),
+              title: t('addToShelf'), 'aria-label': t('addToShelf'),
+              onClick: () => add(typed.trim()),
+            }, '+')),
           h('div', { className: 'ebr_path', style: { marginTop: 6 } },
             h('input', {
               className: 'ebr_input',
@@ -3139,27 +3306,55 @@ window.__ModuleLoader__.load({
               title: sort === 'recent' ? t('sortRecent') : t('sortName'),
               'aria-label': t('sortToggle'),
               onClick: () => setSort((current) => current === 'recent' ? 'name' : 'recent'),
-            }, sort === 'recent' ? '🕘' : 'A⅍')),
+            }, sort === 'recent' ? '🕘' : 'A⅍'),
+            h('button', {
+              type: 'button', className: 'ebr_btn',
+              title: t('removeFromShelf'), 'aria-label': t('removeFromShelf'),
+              'aria-pressed': showRemove,
+              onClick: () => setShowRemove((current) => !current),
+            }, '✕')),
           error !== null ? h('div', { className: 'ebr_notice ebr_error' }, error) : null,
-          entries === null
-            ? h('div', { className: 'ebr_notice' },
-                h('span', { className: 'ebr_row' }, h('span', { className: 'ebr_spin' }), t('libraryScanning')))
-            : shown.length === 0
-              ? h('div', { className: 'ebr_tocEmpty' },
-                  needle === '' ? t('libraryEmpty') : t('libraryNoMatch'))
-              : shown.map((entry) => {
-                  const saved = progress[entry.path]
-                  return h('button', {
-                    key: entry.path, type: 'button', className: 'ebr_libRow',
+          shelfRows.length === 0
+            ? h('div', { className: 'ebr_tocEmpty' }, t('shelfEmpty'))
+            : shelfRows.map((entry) => {
+                const saved = progress[entry.path]
+                const chapterText = saved !== undefined
+                  ? `${t('chapterShort').replace('{n}', String(saved.chapter + 1))} · ${Math.round((saved.fraction ?? 0) * 100)}%`
+                  : null
+                return h('div', { key: entry.path, className: 'ebr_shelfRow' },
+                  h('button', {
+                    type: 'button', className: 'ebr_libRow',
                     title: entry.path,
                     onClick: () => open(entry.path),
                   },
                     h('span', { className: 'ebr_libName' }, entry.name),
-                    saved !== undefined
-                      ? h('span', { className: 'ebr_libKind' }, `${Math.round((saved.fraction ?? 0) * 100)}%`)
-                      : null,
-                    h('span', { className: 'ebr_libKind' }, PARSE_SUFFIXES[suffixOf(entry.name)] ?? ''))
-                })))
+                    chapterText !== null ? h('span', { className: 'ebr_libKind' }, chapterText) : null,
+                    h('span', { className: 'ebr_libKind' }, PARSE_SUFFIXES[suffixOf(entry.name)] ?? '')),
+                  showRemove
+                    ? h('button', {
+                        type: 'button', className: 'ebr_btn',
+                        title: t('removeFromShelf'), 'aria-label': t('removeFromShelf'),
+                        onClick: () => {
+                          removeFromShelf(entry.path)
+                          setShelf((current) => {
+                            const books = { ...(current.books ?? {}) }
+                            delete books[entry.path]
+                            return { books, progress: current.progress ?? {} }
+                          })
+                        },
+                      }, '✕')
+                    : null)
+              }),
+          addRows.length > 0
+            ? h('div', { className: 'ebr_tocEmpty', style: { marginTop: 8 } }, t('workspaceBooks'))
+            : null,
+          addRows.map((entry) => h('button', {
+            key: `add:${entry.path}`, type: 'button', className: 'ebr_libRow',
+            title: entry.path,
+            onClick: () => add(entry.path),
+          },
+            h('span', { className: 'ebr_libName' }, `+ ${entry.name}`),
+            h('span', { className: 'ebr_libKind' }, PARSE_SUFFIXES[suffixOf(entry.name)] ?? '')))))
     }
 
     /** The chip title: the file's own name, so two books never look identical. */

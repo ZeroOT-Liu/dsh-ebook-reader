@@ -8,9 +8,17 @@
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { apply } from '../index.js'
+
+// Point the shared shelf at a temp file so the tests never touch the user's
+// real bookshelf. The path is resolved per call in index.js, so this works
+// even though the module is imported above.
+const testShelfDir = join(tmpdir(), `dsh-ebook-shelf-test-${process.pid}`)
+mkdirSync(testShelfDir, { recursive: true })
+process.env.DSH_EBOOK_SHELF_FILE = join(testShelfDir, 'shelf.json')
 
 /* ------------------------------------------------------------- harness */
 
@@ -62,12 +70,19 @@ function fakeResponse() {
   return response
 }
 
-function fakeRequest({ url, method = 'GET', headers = {} } = {}) {
-  return {
+function fakeRequest({ url, method = 'GET', headers = {}, body } = {}) {
+  const req = {
     method,
     url,
     headers: { host: '127.0.0.1:11333', ...headers },
   }
+  if (body !== undefined) {
+    // The shelf POST handler reads the body as an async iterable.
+    req[Symbol.asyncIterator] = async function* () {
+      yield Buffer.from(body)
+    }
+  }
+  return req
 }
 
 /** Build a context whose effects run immediately and whose services are stubs. */
@@ -340,6 +355,86 @@ await check('does not list a non-book file', async () => {
   assert.ok(!names.includes('parsers.test.mjs'), 'a test file was listed as a book')
   ctx.disposeAll()
 })
+
+console.log('\nSHARED SHELF')
+
+await check('registers the shelf route', () => {
+  const ctx = fakeContext()
+  apply(ctx, {})
+  assert.ok(ctx.webServer.routes.has('exact:/api/dsh-ebook-reader/shelf'), 'shelf route missing')
+  ctx.disposeAll()
+})
+
+await check('adds a book and reads it back', async () => {
+  const ctx = fakeContext()
+  apply(ctx, {})
+  const handler = ctx.webServer.routes.get('exact:/api/dsh-ebook-reader/shelf').handler
+  const add = await call(handler, fakeRequest({
+    url: '/api/dsh-ebook-reader/shelf',
+    method: 'POST',
+    body: JSON.stringify({ ops: [{ type: 'add', path: 'D:/books/三体.epub' }] }),
+  }))
+  assert.equal(add.status, 200, add.body)
+  const added = JSON.parse(add.body)
+  assert.ok(added.books['D:/books/三体.epub'], 'the book was not added')
+  const get = await call(handler, fakeRequest({ url: '/api/dsh-ebook-reader/shelf' }))
+  const read = JSON.parse(get.body)
+  assert.ok(read.books['D:/books/三体.epub'], 'the book did not persist')
+  ctx.disposeAll()
+})
+
+await check('records progress and resumes across a fresh context', async () => {
+  const ctx = fakeContext()
+  apply(ctx, {})
+  const handler = ctx.webServer.routes.get('exact:/api/dsh-ebook-reader/shelf').handler
+  await call(handler, fakeRequest({
+    url: '/api/dsh-ebook-reader/shelf',
+    method: 'POST',
+    body: JSON.stringify({ ops: [{ type: 'progress', path: '/srv/books/a.epub', chapter: 3, fraction: 0.42 }] }),
+  }))
+  // A fresh context stands in for a new conversation / new session.
+  const ctx2 = fakeContext()
+  apply(ctx2, {})
+  const handler2 = ctx2.webServer.routes.get('exact:/api/dsh-ebook-reader/shelf').handler
+  const get = await call(handler2, fakeRequest({ url: '/api/dsh-ebook-reader/shelf' }))
+  const saved = JSON.parse(get.body).progress['/srv/books/a.epub']
+  assert.equal(saved.chapter, 3)
+  assert.equal(saved.fraction, 0.42)
+  ctx.disposeAll()
+  ctx2.disposeAll()
+})
+
+await check('removes a book and its progress', async () => {
+  const ctx = fakeContext()
+  apply(ctx, {})
+  const handler = ctx.webServer.routes.get('exact:/api/dsh-ebook-reader/shelf').handler
+  await call(handler, fakeRequest({
+    url: '/api/dsh-ebook-reader/shelf',
+    method: 'POST',
+    body: JSON.stringify({ ops: [
+      { type: 'add', path: 'remove-me.epub' },
+      { type: 'progress', path: 'remove-me.epub', chapter: 1, fraction: 0.5 },
+      { type: 'remove', path: 'remove-me.epub' },
+    ] }),
+  }))
+  const get = await call(handler, fakeRequest({ url: '/api/dsh-ebook-reader/shelf' }))
+  const shelf = JSON.parse(get.body)
+  assert.ok(!shelf.books['remove-me.epub'], 'book still on shelf')
+  assert.ok(!shelf.progress['remove-me.epub'], 'progress still on shelf')
+  ctx.disposeAll()
+})
+
+await check('rejects an untrusted shelf request', async () => {
+  const ctx = fakeContext()
+  apply(ctx, {})
+  const handler = ctx.webServer.routes.get('exact:/api/dsh-ebook-reader/shelf').handler
+  const res = await call(handler, { method: 'GET', url: '/api/dsh-ebook-reader/shelf', headers: { host: '10.0.0.5:11333' } })
+  assert.equal(res.status, 403)
+  ctx.disposeAll()
+})
+
+// Clean up the temp shelf.
+rmSync(testShelfDir, { recursive: true, force: true })
 
 const failed = results.filter((ok) => !ok).length
 console.log(`\n${results.length - failed}/${results.length} checks passed`)

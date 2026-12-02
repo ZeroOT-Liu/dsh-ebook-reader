@@ -1,7 +1,15 @@
 {
   "meta": {
     "title": "Ebook reader",
-    "description": "Read EPUB, MOBI, AZW3, FB2 and TXT books in the right sidebar, with a table of contents and adjustable font size, line height and page colours.",
+    "description": "Read EPUB, MOBI, AZW3, FB2 and TXT books in the right sidebar, with a table of contents, adjustable font size, line height, page colours and a shelf that persists across conversations.",
     "detail": "docs/DETAIL.md"
-  }
+  },
+  "shelf": "My shelf",
+  "shelfHint": "Books and reading positions are saved locally and follow you into every conversation",
+  "addToShelf": "Add to shelf",
+  "addPathPrompt": "Book path (workspace-relative or absolute)",
+  "removeFromShelf": "Remove from shelf",
+  "shelfEmpty": "Your shelf is empty. Type a path above to add a book, or open one found in the workspace.",
+  "savedHere": "On shelf",
+  "workspaceBooks": "Books in this workspace"
 }
