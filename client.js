@@ -332,8 +332,12 @@ window.__ModuleLoader__.load({
   .ebr_progressFill { transition: none; }
 }
 
+/* Native wheel scrolling must stay instantaneous. Smooth scrolling animates
+   every wheel delta, so rapid wheel events stack and the page shoots past the
+   spot you wanted — unreadable in a narrow sidebar. Programmatic jumps opt
+   into animation explicitly where needed. */
 .ebr_page { flex: 1 1 auto; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
-  scroll-behavior: smooth; }
+  scroll-behavior: auto; }
 .ebr_pageInner { padding: 18px 18px 64px; max-width: 100%; margin: 0 auto; }
 .ebr_pageInner--narrow { max-width: 34rem; }
 .ebr_pageInner--wide { max-width: 56rem; }
@@ -2925,7 +2929,26 @@ window.__ModuleLoader__.load({
           }
         }
         page.addEventListener('scroll', onScroll, { passive: true })
-        return () => page.removeEventListener('scroll', onScroll)
+
+        // Normalise oversized wheel deltas. Some mice/touchpads report huge
+        // line-mode or page-mode deltas; left alone, one notch jumps a whole
+        // screen and the reader feels uncontrollable in a narrow sidebar.
+        // Cancel the native scroll and apply a bounded pixel step ourselves.
+        const onWheel = (event) => {
+          if (restoringScroll.current) return
+          let delta = event.deltaY
+          if (event.deltaMode === 1) delta *= 18       // lines -> px
+          else if (event.deltaMode === 2) delta *= page.clientHeight // pages -> px
+          const step = clamp(delta, -120, 120)
+          if (step === delta) return                    // normal wheel: let the browser handle it
+          event.preventDefault()
+          page.scrollTop += step
+        }
+        page.addEventListener('wheel', onWheel, { passive: false })
+        return () => {
+          page.removeEventListener('scroll', onScroll)
+          page.removeEventListener('wheel', onWheel)
+        }
       }, [index, path, state.status])
 
       // Changing chapter is itself a position worth remembering, even when the
