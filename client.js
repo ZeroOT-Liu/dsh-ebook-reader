@@ -1711,10 +1711,12 @@ window.__ModuleLoader__.load({
       // and cap at a sane size so a bad file fails with a readable error
       // instead of an "Array buffer allocation failed" browser panic.
       const MAX_DECOMPRESSED = 512 * 1024 * 1024
-      const hint = Number.isFinite(expectedLength) && expectedLength > 0
-        ? Math.min(Math.floor(expectedLength) + 32, MAX_DECOMPRESSED)
-        : input.length * 10 + 32
-      let capacity = Math.max(4096, Math.min(hint, 4 * 1024 * 1024))
+      // `expectedLength` is the WHOLE book's text length in the PalmDOC header,
+      // not this record's size — using it here would allocate megabytes per
+      // record (thousands of records => allocator exhaustion). Estimate from
+      // this record's own compressed size instead; LZ77 expands at most ~8x.
+      const perRecordHint = input.length * 8 + 1024
+      let capacity = Math.max(4096, Math.min(perRecordHint, MAX_DECOMPRESSED))
       let out = new Uint8Array(capacity)
       let written = 0
       let cursor = 0
