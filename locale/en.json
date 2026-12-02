@@ -18,5 +18,9 @@
   "nextChapterShort": "Next →",
   "startOfBook": "This is the first chapter",
   "endOfBook": "This is the last chapter",
-  "chapterNav": "Chapter navigation"
+  "chapterNav": "Chapter navigation",
+  "keyScheme": "Key layout",
+  "keysArrows": "Arrow keys",
+  "keysWasd": "WASD",
+  "keySchemeHint": "Arrows/WASD: up-down scroll, left-right change chapter"
 }

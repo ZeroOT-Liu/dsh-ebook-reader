@@ -18,5 +18,9 @@
   "nextChapterShort": "下一章 →",
   "startOfBook": "已是第一章",
   "endOfBook": "已是最后一章",
-  "chapterNav": "章节导航"
+  "chapterNav": "章节导航",
+  "keyScheme": "按键方案",
+  "keysArrows": "方向键",
+  "keysWasd": "WASD",
+  "keySchemeHint": "方向键/WASD：上下小步滚动，左右切换章节"
 }

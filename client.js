@@ -99,6 +99,10 @@ window.__ModuleLoader__.load({
       'exportBookmarks': '导出为 Markdown',
       'pagedMode': '翻页模式',
       'scrollMode': '连续滚动',
+      'keyScheme': '按键方案',
+      'keysArrows': '方向键',
+      'keysWasd': 'WASD',
+      'keySchemeHint': '方向键/WASD：上下小步滚动，左右切换章节',
       'coverPage': '封面页',
       'showCover': '显示',
       'hideCover': '不显示',
@@ -196,6 +200,10 @@ window.__ModuleLoader__.load({
       'exportBookmarks': 'Export as Markdown',
       'pagedMode': 'Paged',
       'scrollMode': 'Scroll',
+      'keyScheme': 'Key layout',
+      'keysArrows': 'Arrow keys',
+      'keysWasd': 'WASD',
+      'keySchemeHint': 'Arrows/WASD: up-down scroll, left-right change chapter',
       'coverPage': 'Cover page',
       'showCover': 'Show',
       'hideCover': 'Hide',
@@ -545,6 +553,8 @@ window.__ModuleLoader__.load({
     const FONT_SIZES = [12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32]
     const LINE_HEIGHTS = [1.4, 1.55, 1.7, 1.85, 2.0, 2.2]
     const WIDTHS = ['narrow', 'normal', 'wide']
+    /** Keyboard schemes: arrow keys or WASD. PageUp/Down always scroll in both. */
+    const KEY_SCHEMES = ['arrows', 'wasd']
 
     /**
      * Reading fonts.
@@ -572,7 +582,7 @@ window.__ModuleLoader__.load({
       // barely 120px of prose, which is not a page anyone can read.
       const fallback = {
         fontSize: 16, lineHeight: 1.75, theme: 'auto', width: 'normal',
-        toc: false, font: 'host', paged: false, cover: true,
+        toc: false, font: 'host', paged: false, cover: true, keys: 'arrows',
       }
       try {
         const raw = window.localStorage.getItem(PREFS_KEY)
@@ -587,6 +597,7 @@ window.__ModuleLoader__.load({
           font: FONT_KEYS.includes(parsed?.font) ? parsed.font : fallback.font,
           paged: typeof parsed?.paged === 'boolean' ? parsed.paged : fallback.paged,
           cover: typeof parsed?.cover === 'boolean' ? parsed.cover : fallback.cover,
+          keys: KEY_SCHEMES.includes(parsed?.keys) ? parsed.keys : fallback.keys,
         }
       } catch {
         return fallback
@@ -2406,6 +2417,19 @@ window.__ModuleLoader__.load({
               'aria-pressed': prefs.paged,
               onClick: () => onChange({ paged: true }),
             }, t('pagedMode')))),
+        h(Field, { label: t('keyScheme') },
+          h('div', { className: 'ebr_seg' },
+            h('button', {
+              type: 'button',
+              'aria-pressed': prefs.keys !== 'wasd',
+              onClick: () => onChange({ keys: 'arrows' }),
+            }, t('keysArrows')),
+            h('button', {
+              type: 'button',
+              'aria-pressed': prefs.keys === 'wasd',
+              onClick: () => onChange({ keys: 'wasd' }),
+            }, t('keysWasd')))),
+        h('div', { className: 'ebr_hint', style: { padding: '2px 0 6px' } }, t('keySchemeHint')),
         h(Field, { label: t('coverPage') },
           h('div', { className: 'ebr_seg' },
             h('button', {
@@ -3311,28 +3335,54 @@ window.__ModuleLoader__.load({
         if (showLibrary || showSettings || showSearch || showBookmarks || state.status !== 'ready') return
         const typing = event?.target?.tagName === 'INPUT' || event?.target?.tagName === 'TEXTAREA'
         if (typing) return
-        // Up / Down scroll a small step (one wheel notch) so holding the key
-        // glides like the wheel; PageUp / PageDown jump a whole screen on
-        // purpose; Left / Right change chapter.
-        if (event?.key === 'ArrowUp') {
-          event.preventDefault?.()
-          scrollBy(-1, 'step')
-        } else if (event?.key === 'ArrowDown') {
-          event.preventDefault?.()
-          scrollBy(1, 'step')
-        } else if (event?.key === 'PageUp') {
+        // Page keys always scroll a whole screen regardless of the chosen
+        // scheme; the four-direction scheme is what the user picked.
+        if (event?.key === 'PageUp') {
           event.preventDefault?.()
           scrollBy(-1, 'screen')
-        } else if (event?.key === 'PageDown') {
+          return
+        }
+        if (event?.key === 'PageDown') {
           event.preventDefault?.()
           scrollBy(1, 'screen')
-        } else if (event?.key === 'ArrowLeft') {
+          return
+        }
+
+        // Resolve the four directions from the selected scheme. The on-screen
+        // arrows and the numeric keypad keep working in both schemes.
+        const wasd = prefs.keys === 'wasd'
+        const key = String(event?.key ?? '')
+        let direction
+        if (!wasd) {
+          // Arrow scheme. Numeric-keypad arrows report the same key names.
+          if (key === 'ArrowUp') direction = 'up'
+          else if (key === 'ArrowDown') direction = 'down'
+          else if (key === 'ArrowLeft') direction = 'left'
+          else if (key === 'ArrowRight') direction = 'right'
+        } else {
+          // WASD scheme, case-insensitive.
+          const lower = key.toLowerCase()
+          if (lower === 'w') direction = 'up'
+          else if (lower === 's') direction = 'down'
+          else if (lower === 'a') direction = 'left'
+          else if (lower === 'd') direction = 'right'
+        }
+        // Numeric keypad always keeps its meaning, even in WASD mode.
+        if (direction === undefined && wasd) {
+          if (key === 'ArrowUp') direction = 'up'
+          else if (key === 'ArrowDown') direction = 'down'
+          else if (key === 'ArrowLeft') direction = 'left'
+          else if (key === 'ArrowRight') direction = 'right'
+        }
+        if (direction !== undefined) {
           event.preventDefault?.()
-          turnPage(-1)
-        } else if (event?.key === 'ArrowRight') {
-          event.preventDefault?.()
-          turnPage(1)
-        } else if (event?.key === ' ' && !isPdf) {
+          if (direction === 'up') scrollBy(-1, 'step')
+          else if (direction === 'down') scrollBy(1, 'step')
+          else if (direction === 'left') turnPage(-1)
+          else if (direction === 'right') turnPage(1)
+          return
+        }
+        if (event?.key === ' ' && !isPdf) {
           event.preventDefault?.()
           scrollBy(event.shiftKey ? -1 : 1, 'step')
         }
