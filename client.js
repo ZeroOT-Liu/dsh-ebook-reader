@@ -2998,26 +2998,30 @@ window.__ModuleLoader__.load({
       }, [chapters.length])
 
       /**
-       * Move one "page" forward or back.
-       *
-       * Paged mode advances by a viewport height inside the current chapter and
-       * only moves to the next chapter at its edges; scroll mode keeps the
-       * chapter arrows and turns by chapter as before.
+       * Move one chapter forward or back. The toolbar arrows and the
+       * end-of-chapter buttons use this, as do Left/Right: a chapter is a
+       * discrete unit, so jumping straight to the next one is unambiguous.
        */
       const turnPage = React.useCallback((direction) => {
+        go(index + direction)
+      }, [index, go])
+
+      /**
+       * Scroll one screenful inside the current chapter. Up/Down and
+       * PageUp/PageDown use this instead of turning chapters: the pointer is
+       * usually inside the sidebar while reading, and a scroll gesture should
+       * move text, not silently jump to a different chapter.
+       *
+       * At the top/bottom of a chapter it stays put rather than chaining into
+       * the next one; use Left/Right or the on-screen buttons for that.
+       */
+      const scrollByScreen = React.useCallback((direction) => {
         const page = pageRef.current
         if (page === null) return
-        if (!prefs.paged) {
-          go(index + direction)
-          return
-        }
         const step = Math.max(120, page.clientHeight - 48)
-        const next = page.scrollTop + direction * step
         const max = page.scrollHeight - page.clientHeight
-        if (next < 0) go(index - 1)
-        else if (next > max) go(index + 1)
-        else page.scrollTo({ top: next, behavior: 'auto' })
-      }, [prefs.paged, index, go])
+        page.scrollTop = clamp(page.scrollTop + direction * step, 0, Math.max(0, max))
+      }, [])
 
       // Track how far through the chapter the reader is, and remember it. A
       // scroll event fires often, but the state write is cheap and the storage
@@ -3297,15 +3301,25 @@ window.__ModuleLoader__.load({
         if (showLibrary || showSettings || showSearch || showBookmarks || state.status !== 'ready') return
         const typing = event?.target?.tagName === 'INPUT' || event?.target?.tagName === 'TEXTAREA'
         if (typing) return
-        if (event?.key === 'ArrowLeft' || event?.key === 'PageUp') {
+        // Up / Down (and PageUp / PageDown) scroll one screen inside the
+        // chapter; Left / Right change chapter. This matches the on-screen
+        // arrows and the numeric keypad, and keeps a stray scroll from
+        // silently moving several chapters at once.
+        if (event?.key === 'ArrowUp' || event?.key === 'PageUp') {
+          event.preventDefault?.()
+          scrollByScreen(-1)
+        } else if (event?.key === 'ArrowDown' || event?.key === 'PageDown') {
+          event.preventDefault?.()
+          scrollByScreen(1)
+        } else if (event?.key === 'ArrowLeft') {
           event.preventDefault?.()
           turnPage(-1)
-        } else if (event?.key === 'ArrowRight' || event?.key === 'PageDown') {
+        } else if (event?.key === 'ArrowRight') {
           event.preventDefault?.()
           turnPage(1)
         } else if (event?.key === ' ' && !isPdf) {
           event.preventDefault?.()
-          turnPage(event.shiftKey ? -1 : 1)
+          scrollByScreen(event.shiftKey ? -1 : 1)
         }
       }
 
